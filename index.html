@@ -32,6 +32,10 @@
           <span class="brand-badge">1 vs 1 3D PROTOCOL BATTLE</span>
           <h1>AGENT ARENA</h1>
         </div>
+        <div class="mode-switcher" id="modeSwitcher">
+          <button class="mode-btn active" data-mode="single">🤖 싱글플레이 (vs AI)</button>
+          <button class="mode-btn" data-mode="multi">👥 멀티플레이 (1P vs 2P)</button>
+        </div>
         <div class="lobby-top-actions">
           <button class="ghost-btn" id="btnAudioMixerLobby">🎵 사운드 믹서</button>
           <button class="ghost-btn" id="btnTypeChartLobby">📊 속성 상성표</button>
@@ -43,8 +47,8 @@
         <!-- Left: 20 Agent Selector Grid -->
         <aside class="lobby-roster">
           <div class="pick-mode-tabs">
-            <button class="pick-tab active" data-slot="player">1. 내 에이전트 선택</button>
-            <button class="pick-tab" data-slot="enemy">2. 상대 에이전트 선택</button>
+            <button class="pick-tab active" id="tabSlotPlayer" data-slot="player">1. 내 에이전트 선택</button>
+            <button class="pick-tab" id="tabSlotEnemy" data-slot="enemy">2. 상대 AI 선택</button>
           </div>
           <div class="type-filters" id="typeFilters">
             <button class="tf-btn active" data-type="ALL">전체 (20)</button>
@@ -80,7 +84,7 @@
             </div>
 
             <div class="match-controls">
-              <div class="diff-group">
+              <div class="diff-group" id="diffGroup">
                 <span class="diff-label">AI 난이도</span>
                 <div class="diff-btns" id="diffBtns">
                   <button class="diff-btn" data-diff="easy">입문</button>
@@ -88,7 +92,8 @@
                   <button class="diff-btn" data-diff="hard">마스터</button>
                 </div>
               </div>
-              <button class="ghost-btn" id="btnRandomEnemy" title="상대 무작위 선택">🎲 랜덤 상대</button>
+              <div class="multi-hint hidden" id="multiHint">👥 한 PC에서 1P·2P 한 턴씩 교대 대전</div>
+              <button class="ghost-btn" id="btnRandomEnemy" title="무작위 선택">🎲 랜덤</button>
             </div>
 
             <button class="start-btn" id="btnStartBattle">⚔️ 1 vs 1 결투 시작</button>
@@ -126,7 +131,8 @@
       <div class="battle-log hidden" id="battleLog"></div>
 
       <!-- Bottom Command Dock -->
-      <div class="command-dock" id="commandDock">
+      <div class="command-dock dock-p1" id="commandDock">
+        <div class="dock-turn-banner hidden" id="dockTurnBanner"></div>
         <div class="skill-grid" id="skillGrid"></div>
         <div class="side-actions">
           <button class="guard-btn" id="btnGuard">

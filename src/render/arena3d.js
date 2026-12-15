@@ -521,6 +521,12 @@ export class Arena3D {
       this.camFovTarget = 43;
       this.dimTarget = 1.0;
       this.ultPulse = 0;
+    } else if (preset === 'IDLE_BATTLE_P2') {
+      this.camPosTarget.set(6.5, 3.8, -7.4);
+      this.camLookTarget.set(-0.2, 0.45, 0.3);
+      this.camFovTarget = 43;
+      this.dimTarget = 1.0;
+      this.ultPulse = 0;
     } else if (preset === 'CAST_ZOOM') {
       const p = this.positions[side];
       const sign = side === 'player' ? 1 : -1;

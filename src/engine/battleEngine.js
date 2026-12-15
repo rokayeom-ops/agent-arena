@@ -207,6 +207,18 @@ function checkThresholdPassives(fighter, events) {
   }
 }
 
+export function resolveAlternatingOrder(state) {
+  const p = state.fighters.player;
+  const e = state.fighters.enemy;
+  const pFirstBonus = state.turn === 1 && p.agent.passive.id === 'morning_brief' ? 1 : 0;
+  const eFirstBonus = state.turn === 1 && e.agent.passive.id === 'morning_brief' ? 1 : 0;
+  if (pFirstBonus !== eFirstBonus) return pFirstBonus > eFirstBonus ? ['player', 'enemy'] : ['enemy', 'player'];
+  const pSpd = getStat(p, 'spd');
+  const eSpd = getStat(e, 'spd');
+  if (pSpd !== eSpd) return pSpd > eSpd ? ['player', 'enemy'] : ['enemy', 'player'];
+  return state.rng() < 0.5 ? ['player', 'enemy'] : ['enemy', 'player'];
+}
+
 export function resolveActionOrder(state, playerAction, enemyAction) {
   const p = state.fighters.player;
   const e = state.fighters.enemy;
@@ -232,6 +244,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
 
   // Rate limit stall check
   if (actor.debuff?.id === 'RATE_LIMIT' && state.rng() < 0.25) {
+    actor.guarding = false;
     actor.usedGuardLastTurn = false;
     events.push({
       type: 'STALLED',
@@ -258,6 +271,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
     return events;
   }
 
+  actor.guarding = false;
   actor.usedGuardLastTurn = false;
 
   // Determine actual skill (handle copy skill like Grok's Show-it-how)
@@ -587,13 +601,13 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   return events;
 }
 
-export function resolveTurnEnd(state) {
+export function resolveTurnEnd(state, { preserveGuards = false } = {}) {
   const events = [];
   if (state.winner) return events;
 
   for (const side of ['player', 'enemy']) {
     const f = state.fighters[side];
-    f.guarding = false;
+    if (!preserveGuards) f.guarding = false;
 
     // Pending delayed attacks
     const stillPending = [];
