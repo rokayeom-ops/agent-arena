@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AGENT ARENA — 20종 AI 에이전트 1vs1 3D 배틀</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Persistent Fullscreen 3D Canvas -->
+    <canvas id="arenaCanvas"></canvas>
+
+    <!-- Floating Damage / Status Popups Layer -->
+    <div id="fxOverlay"></div>
+
+    <!-- Ultimate Cut-in Banner -->
+    <div id="ultCutin" class="hidden">
+      <div class="cutin-stripe">
+        <img id="cutinPortrait" src="" alt="" />
+        <div class="cutin-text">
+          <div id="cutinAgent" class="cutin-agent"></div>
+          <div id="cutinSkill" class="cutin-skill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== LOBBY SCREEN ==================== -->
+    <section id="lobbyScreen" class="screen">
+      <header class="lobby-header">
+        <div class="brand">
+          <span class="brand-badge">1 vs 1 3D PROTOCOL BATTLE</span>
+          <h1>AGENT ARENA</h1>
+        </div>
+        <div class="lobby-top-actions">
+          <button class="ghost-btn" id="btnAudioMixerLobby">🎵 사운드 믹서</button>
+          <button class="ghost-btn" id="btnTypeChartLobby">📊 속성 상성표</button>
+          <button class="ghost-btn" id="btnMuteLobby">🔊 사운드 ON</button>
+        </div>
+      </header>
+
+      <div class="lobby-layout">
+        <!-- Left: 20 Agent Selector Grid -->
+        <aside class="lobby-roster">
+          <div class="pick-mode-tabs">
+            <button class="pick-tab active" data-slot="player">1. 내 에이전트 선택</button>
+            <button class="pick-tab" data-slot="enemy">2. 상대 에이전트 선택</button>
+          </div>
+          <div class="type-filters" id="typeFilters">
+            <button class="tf-btn active" data-type="ALL">전체 (20)</button>
+            <button class="tf-btn" data-type="LIFE">📱 라이프</button>
+            <button class="tf-btn" data-type="CLOUD">☁️ 클라우드</button>
+            <button class="tf-btn" data-type="ORACLE">🔮 리서치</button>
+            <button class="tf-btn" data-type="CODE">💻 코드</button>
+            <button class="tf-btn" data-type="LOCAL">🛡️ 온디바이스</button>
+          </div>
+          <div class="roster-grid" id="rosterGrid"></div>
+        </aside>
+
+        <!-- Center: Interactive 3D Preview Hint & Motion Tester -->
+        <div class="lobby-stage-hud">
+          <div class="preview-hint">🖱️ 드래그하여 입체 3D 캐릭터 360° 회전</div>
+          <div class="motion-tester">
+            <button class="mini-btn" data-motion="attack">⚔️ 공격 모션</button>
+            <button class="mini-btn" data-motion="cast">✨ 시전 모션</button>
+            <button class="mini-btn" data-motion="guard">🛡️ 방어 모션</button>
+            <button class="mini-btn" data-motion="hit">💥 피격 모션</button>
+          </div>
+        </div>
+
+        <!-- Right: Selected Agent Detail + Match Setup -->
+        <aside class="lobby-detail">
+          <div id="agentDetailBox"></div>
+
+          <div class="matchup-box">
+            <div class="matchup-row">
+              <div class="match-slot" id="slotPlayer"></div>
+              <div class="vs-badge">VS</div>
+              <div class="match-slot" id="slotEnemy"></div>
+            </div>
+
+            <div class="match-controls">
+              <div class="diff-group">
+                <span class="diff-label">AI 난이도</span>
+                <div class="diff-btns" id="diffBtns">
+                  <button class="diff-btn" data-diff="easy">입문</button>
+                  <button class="diff-btn active" data-diff="normal">전략</button>
+                  <button class="diff-btn" data-diff="hard">마스터</button>
+                </div>
+              </div>
+              <button class="ghost-btn" id="btnRandomEnemy" title="상대 무작위 선택">🎲 랜덤 상대</button>
+            </div>
+
+            <button class="start-btn" id="btnStartBattle">⚔️ 1 vs 1 결투 시작</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== BATTLE SCREEN ==================== -->
+    <section id="battleScreen" class="screen hidden">
+      <!-- Top HUD Bar -->
+      <div class="battle-top">
+        <!-- Enemy HUD (Top Left) -->
+        <div class="fighter-hud enemy-hud" id="enemyHud"></div>
+
+        <!-- Center Turn & Utility -->
+        <div class="battle-center-top">
+          <div class="turn-pill" id="turnBadge">TURN 01</div>
+          <div class="battle-utility">
+            <button class="util-btn" id="btnSpeed">⏩ 1x</button>
+            <button class="util-btn" id="btnAudioMixerBattle">🎵 믹서</button>
+            <button class="util-btn" id="btnMuteBattle">🔊</button>
+            <button class="util-btn" id="btnLogToggle">📜 로그</button>
+            <button class="util-btn" id="btnTypeChartBattle">❓ 상성</button>
+            <button class="util-btn danger" id="btnExitLobby">↩ 로비</button>
+          </div>
+          <div class="caption-bar" id="captionBar">결투를 준비하고 있습니다...</div>
+        </div>
+
+        <!-- Player HUD (Top Right) -->
+        <div class="fighter-hud player-hud" id="playerHud"></div>
+      </div>
+
+      <!-- Collapsible Battle Log Drawer -->
+      <div class="battle-log hidden" id="battleLog"></div>
+
+      <!-- Bottom Command Dock -->
+      <div class="command-dock" id="commandDock">
+        <div class="skill-grid" id="skillGrid"></div>
+        <div class="side-actions">
+          <button class="guard-btn" id="btnGuard">
+            <span class="guard-title">🛡️ 방어 &amp; 집중 충전</span>
+            <span class="guard-sub">피해 -40% · 즉시 +25 TK</span>
+          </button>
+          <div class="skill-tooltip" id="skillTooltip">스킬에 마우스를 올리면 상세 효과를 확인할 수 있습니다.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== RESULT MODAL ==================== -->
+    <div id="resultModal" class="modal hidden">
+      <div class="modal-card result-card">
+        <div class="result-banner" id="resultBanner">VICTORY</div>
+        <div class="result-sub" id="resultSub"></div>
+        <div class="result-stats" id="resultStats"></div>
+        <div class="result-actions">
+          <button class="start-btn" id="btnRematch">🔄 같은 매치 재대결</button>
+          <button class="ghost-btn" id="btnBackLobby">🧩 에이전트 다시 선택</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== AUDIO MIXER MODAL ==================== -->
+    <div id="audioModal" class="modal hidden">
+      <div class="modal-card audio-card">
+        <div class="modal-head">
+          <h2>🎵 사이버 오디오 믹서</h2>
+          <button class="util-btn" id="btnCloseAudioModal">✕</button>
+        </div>
+        <div class="now-playing-box">
+          <span class="np-dot"></span>
+          <span>NOW PLAYING: <strong id="nowPlayingLabel">Protocol Nexus (Lobby)</strong></span>
+        </div>
+        <div class="mixer-row">
+          <div class="mixer-label"><span>배경음악 (BGM)</span><span id="bgmVolVal">48%</span></div>
+          <input type="range" id="bgmVolSlider" class="cyber-slider" min="0" max="100" value="48" />
+        </div>
+        <div class="mixer-row">
+          <div class="mixer-label"><span>전투·UI 효과음 (SFX)</span><span id="sfxVolVal">80%</span></div>
+          <input type="range" id="sfxVolSlider" class="cyber-slider" min="0" max="100" value="80" />
+        </div>
+        <div class="track-preview-title">사운드트랙 미리듣기 (자체 합성 24종 WAV 내장)</div>
+        <div class="track-preview-grid" id="trackPreviewGrid">
+          <button class="mini-btn" data-track="lobby">🌌 로비 테마</button>
+          <button class="mini-btn" data-track="battle">⚔️ 결투 테마</button>
+          <button class="mini-btn" data-track="pinch">🔥 위기 테마</button>
+          <button class="mini-btn" data-track="victory">🏆 승리 팡파르</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TYPE CHART MODAL ==================== -->
+    <div id="typeModal" class="modal hidden">
+      <div class="modal-card type-card">
+        <div class="modal-head">
+          <h2>5대 프로토콜 속성 상성표</h2>
+          <button class="util-btn" id="btnCloseTypeModal">✕</button>
+        </div>
+        <p class="type-desc">
+          상성 유리 시 피해 <strong>1.5배</strong>, 불리 시 <strong>0.7배</strong>가 적용되며, 자기 속성 스킬 사용 시 <strong>1.15배(자속 보정)</strong>가 더해집니다.
+        </p>
+        <div class="type-cycle">
+          <span class="tc-node" style="border-color:#10b981;color:#34d399;">📱 라이프</span>
+          <span class="tc-arrow">▶</span>
+          <span class="tc-node" style="border-color:#8b5cf6;color:#a78bfa;">🔮 리서치</span>
+          <span class="tc-arrow">▶</span>
+          <span class="tc-node" style="border-color:#f59e0b;color:#fbbf24;">💻 코드</span>
+          <span class="tc-arrow">▶</span>
+          <span class="tc-node" style="border-color:#3b82f6;color:#60a5fa;">☁️ 클라우드</span>
+          <span class="tc-arrow">▶</span>
+          <span class="tc-node" style="border-color:#ef4444;color:#f87171;">🛡️ 온디바이스</span>
+          <span class="tc-arrow">▶</span>
+          <span class="tc-node" style="border-color:#10b981;color:#34d399;">📱 라이프</span>
+        </div>
+        <ul class="type-lore">
+          <li><strong>📱 라이프 &gt; 🔮 리서치:</strong> 실제 예약·결제·대리 통화 실행력이 단순 검색을 압도</li>
+          <li><strong>🔮 리서치 &gt; 💻 코드:</strong> 최신 실시간 문서·멀티모달 분석이 코드 약점을 간파</li>
+          <li><strong>💻 코드 &gt; ☁️ 클라우드:</strong> 터미널·스크립트·API 해킹으로 클라우드 워크플로를 무력화</li>
+          <li><strong>☁️ 클라우드 &gt; 🛡️ 온디바이스:</strong> 24시간 클라우드 연산력이 로컬 기기 자원을 압도</li>
+          <li><strong>🛡️ 온디바이스 &gt; 📱 라이프:</strong> 프라이버시 방화벽과 플랫폼 차단으로 외부 대리 접속 봉쇄</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/ui/gameApp.js"></script>
+</body>
+</html>
