@@ -5,6 +5,17 @@ import { UNIT_BUILDERS } from './unitBuilders.js';
 import { neonMat, glassMat } from './materials.js';
 
 const gltfLoader = new GLTFLoader();
+let modelManifestPromise = null;
+
+async function getAvailableGlbModels() {
+  if (!modelManifestPromise) {
+    modelManifestPromise = fetch('./assets/models/manifest.json')
+      .then(r => (r.ok ? r.json() : { models: [] }))
+      .then(j => new Set(Array.isArray(j.models) ? j.models : []))
+      .catch(() => new Set());
+  }
+  return modelManifestPromise;
+}
 
 export async function createAgentUnit(agent) {
   const root = new THREE.Group();
@@ -103,19 +114,18 @@ export async function createAgentUnit(agent) {
   rateLimitRing.visible = false;
   statusGroup.add(rateLimitRing);
 
-  // Try Phase 2 optional .glb model first; fallback cleanly to our sculptural 3D builder!
+  // Try Phase 2 optional .glb model via manifest.json (eliminates 404 console spam!)
   let customAnimate = null;
   let eyeMeshes = [];
   let mixer = null;
 
-  const glbPath = `./assets/models/${agent.id}.glb`;
+  const availableModels = await getAvailableGlbModels();
   let loadedGlb = false;
-  try {
-    const head = await fetch(glbPath, { method: 'HEAD' });
-    if (head.ok) {
+  if (availableModels.has(agent.id)) {
+    try {
+      const glbPath = `./assets/models/${agent.id}.glb`;
       const gltf = await gltfLoader.loadAsync(glbPath);
       const model = gltf.scene;
-      // Auto-normalize height to 1.55m and ground pivot at y = 0
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       const scale = size.y > 0 ? 1.55 / size.y : 1;
@@ -128,9 +138,9 @@ export async function createAgentUnit(agent) {
         mixer.clipAction(gltf.animations[0]).play();
       }
       loadedGlb = true;
+    } catch {
+      // Fallback to procedural sculptural 3D unit
     }
-  } catch {
-    // Expected when no external .glb has been placed yet
   }
 
   if (!loadedGlb) {

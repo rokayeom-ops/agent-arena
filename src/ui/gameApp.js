@@ -1,65 +1,156 @@
 import { TYPES, STATUSES, getTypeMultiplier } from '../data/types.js';
 import { AGENTS, AGENT_MAP } from '../data/agents.js';
+import { AGENT_FLAVOR } from '../data/flavor.js';
+import { josa } from '../data/korean.js';
 import {
   GUARD_ACTION,
   createBattleState,
+  createTeamBattleState,
   applyOpeningPassives,
   canUseAction,
   getEffectiveSkillCost,
   getStat,
+  getAliveBench,
+  switchFighter,
   resolveActionOrder,
   resolveAlternatingOrder,
   executeSingleAction,
   resolveTurnEnd
 } from '../engine/battleEngine.js';
-import { chooseAiAction } from '../engine/aiController.js';
+import { chooseAiAction, chooseAiSwitchTarget } from '../engine/aiController.js';
 import { Arena3D } from '../render/arena3d.js';
 import { audio } from '../audio/synthAudio.js';
+import { downloadShareCard, copyResultText } from './shareCard.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 class GameApp {
   constructor() {
     this.arena = new Arena3D(document.getElementById('arenaCanvas'));
-    this.gameMode = 'single'; // 'single' | 'multi'
+    this.gameMode = 'single'; // 'single' | 'multi' | 'tournament' | 'team3v3'
     this.pickSlot = 'player';
     this.typeFilter = 'ALL';
+
+    // 1vs1 / Tournament picks
     this.playerAgentId = '02_pickle';
     this.enemyAgentId = '01_meta_muse';
     this.previewAgentId = '02_pickle';
+
+    // 3vs3 Team picks
+    this.playerTeamIds = ['02_pickle', '03_openai_dots', '14_claude_code'];
+    this.enemyTeamIds = ['01_meta_muse', '07_grok_bot', '17_openclaw'];
+
     this.difficulty = 'normal';
     this.speedMult = 1;
 
+    // 2P Session Scoreboard
+    this.multiScore = { p1: 0, p2: 0 };
+
+    // Tournament State (5 Rounds)
+    this.tourney = {
+      active: false,
+      round: 0, // 0..4
+      opponents: [],
+      totalTurns: 0,
+      totalDamage: 0,
+      carryHpRatio: 1.0,
+      carryTkRatio: 0.55
+    };
+
+    // Battle state
     this.battleState = null;
-    this.activeSide = 'player'; // used in 'multi' alternating turns
+    this.activeSide = 'player';
     this.roundQueue = [];
     this.roundStepIndex = 0;
+    this.forcedSwitchPending = false;
     this.busy = false;
     this.logs = [];
+    this.lastResultPayload = null;
+    this.tutStep = 0;
 
     this._bindEvents();
     this._setupCyberPointerFx();
+    this._setupKeyboardShortcuts();
     this._renderLobby();
     this._showPreview(this.previewAgentId);
+    this._maybeOpenTutorial();
+  }
+
+  _maybeOpenTutorial() {
+    if (!localStorage.getItem('aa_tutorial_seen')) {
+      this._openTutorial();
+    }
+  }
+
+  _openTutorial() {
+    this.tutStep = 0;
+    this._renderTutorialStep();
+    document.getElementById('tutorialModal').classList.remove('hidden');
+  }
+
+  _renderTutorialStep() {
+    document.querySelectorAll('#tutSteps .tut-slide').forEach((el, idx) => {
+      el.classList.toggle('hidden', idx !== this.tutStep);
+    });
+    document.querySelectorAll('#tutDots .tdot').forEach((el, idx) => {
+      el.classList.toggle('active', idx === this.tutStep);
+    });
+    document.getElementById('btnTutNext').textContent = this.tutStep < 2 ? '다음 ▶' : '🚀 바로 시작하기!';
+  }
+
+  _closeTutorial() {
+    localStorage.setItem('aa_tutorial_seen', '1');
+    document.getElementById('tutorialModal').classList.add('hidden');
   }
 
   _setupCyberPointerFx() {
-    // Tactile cyber hover tick on interactive elements
     document.addEventListener('pointerover', (e) => {
-      const btn = e.target.closest('button:not(:disabled), .roster-item');
+      const btn = e.target.closest('button:not(:disabled), .roster-item, .switch-option');
       if (!btn || btn.contains(e.relatedTarget)) return;
       audio.playHover();
     });
 
-    // Global cyber neon click ripple + diamond lock + 4-way micro sparks
     document.addEventListener('pointerdown', (e) => {
-      const el = e.target.closest('button:not(:disabled), .roster-item');
+      const el = e.target.closest('button:not(:disabled), .roster-item, .switch-option');
       if (!el) return;
       let color = '#00f0ff';
       if (el.classList.contains('danger') || el.dataset.slot === 'enemy') color = '#fb7185';
       else if (el.classList.contains('ult-ready')) color = '#c084fc';
       else if (el.dataset.color) color = el.dataset.color;
       this._spawnClickRipple(e.clientX, e.clientY, color);
+    });
+  }
+
+  _setupKeyboardShortcuts() {
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['audioModal', 'typeModal', 'tutorialModal'].forEach(id => document.getElementById(id).classList.add('hidden'));
+        if (!this.forcedSwitchPending) document.getElementById('switchModal').classList.add('hidden');
+        return;
+      }
+
+      const inBattle = !document.getElementById('battleScreen').classList.contains('hidden');
+      const modalOpen = ['resultModal', 'audioModal', 'typeModal', 'switchModal', 'tutorialModal']
+        .some(id => !document.getElementById(id).classList.contains('hidden'));
+      if (!inBattle || modalOpen || !this.battleState || this.battleState.winner) return;
+
+      const k = e.key.toLowerCase();
+      if (k === 'l') { document.getElementById('btnLogToggle').click(); return; }
+      if (k === 't') { document.getElementById('btnTypeChartBattle').click(); return; }
+      if (k === 'x') { document.getElementById('btnSpeed').click(); return; }
+      if (this.busy) return;
+
+      const side = this.gameMode === 'multi' ? this.activeSide : 'player';
+      const f = this.battleState.fighters[side];
+      if (['1', '2', '3', '4'].includes(k)) {
+        const skill = f.agent.skills[Number(k) - 1];
+        if (skill) this._handleActiveAction(skill);
+      } else if (k === '5' || e.code === 'Space') {
+        e.preventDefault();
+        this._handleActiveAction(GUARD_ACTION);
+      } else if (k === 's' && this.gameMode === 'team3v3') {
+        this._openSwitchModal(false);
+      }
     });
   }
 
@@ -80,7 +171,6 @@ class GameApp {
     document.body.appendChild(diamond);
     setTimeout(() => { ring.remove(); diamond.remove(); }, 460);
 
-    // 4-way diagonal micro sparks
     const dirs = [[-28, -24], [28, -24], [-26, 26], [26, 26]];
     for (const [dx, dy] of dirs) {
       const sp = document.createElement('div');
@@ -96,17 +186,19 @@ class GameApp {
   }
 
   _bindEvents() {
-    // Singleplay / Local 2P Multiplay mode switcher
+    // 4-Mode Switcher
     document.querySelectorAll('#modeSwitcher .mode-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         audio.playClick();
         this.gameMode = btn.dataset.mode;
+        if (this.gameMode === 'tournament') this.pickSlot = 'player';
         document.querySelectorAll('#modeSwitcher .mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.pick-tab').forEach(b => b.classList.toggle('active', b.dataset.slot === this.pickSlot));
         this._renderLobby();
       });
     });
 
-    // Mobile Lobby bottom sheet tabs (Roster vs Detail)
+    // Mobile Lobby bottom sheet tabs
     document.querySelectorAll('#mobileLobbyTabs .ml-tab').forEach(btn => {
       btn.addEventListener('click', () => {
         audio.playClick();
@@ -126,12 +218,14 @@ class GameApp {
         const dock = document.getElementById('commandDock');
         const active = dock.classList.toggle('show-mobile-desc');
         skillInfoBtn.textContent = active ? 'ℹ️ 닫기' : 'ℹ️ 설명';
+        skillInfoBtn.classList.toggle('active', active);
       });
     }
 
     // Pick slot tabs
     document.querySelectorAll('.pick-tab').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (this.gameMode === 'tournament' && btn.dataset.slot === 'enemy') return;
         audio.playClick();
         this.pickSlot = btn.dataset.slot;
         document.querySelectorAll('.pick-tab').forEach(b => b.classList.toggle('active', b === btn));
@@ -171,16 +265,21 @@ class GameApp {
       });
     });
 
-    // Random Enemy (or randomize both in multiplay)
+    // Randomizer
     document.getElementById('btnRandomEnemy').addEventListener('click', () => {
       audio.playClick();
-      if (this.gameMode === 'multi') {
-        const p1 = AGENTS[Math.floor(Math.random() * AGENTS.length)];
-        const pool2 = AGENTS.filter(a => a.id !== p1.id);
-        const p2 = pool2[Math.floor(Math.random() * pool2.length)];
-        this.playerAgentId = p1.id;
-        this.enemyAgentId = p2.id;
-        this.previewAgentId = this.pickSlot === 'player' ? p1.id : p2.id;
+      const shuffled = [...AGENTS].sort(() => Math.random() - 0.5);
+      if (this.gameMode === 'team3v3') {
+        this.playerTeamIds = shuffled.slice(0, 3).map(a => a.id);
+        this.enemyTeamIds = shuffled.slice(3, 6).map(a => a.id);
+        this.previewAgentId = this.playerTeamIds[0];
+      } else if (this.gameMode === 'multi') {
+        this.playerAgentId = shuffled[0].id;
+        this.enemyAgentId = shuffled[1].id;
+        this.previewAgentId = this.pickSlot === 'player' ? shuffled[0].id : shuffled[1].id;
+      } else if (this.gameMode === 'tournament') {
+        this.playerAgentId = shuffled[0].id;
+        this.previewAgentId = shuffled[0].id;
       } else {
         const pool = AGENTS.filter(a => a.id !== this.playerAgentId);
         const pick = pool[Math.floor(Math.random() * pool.length)];
@@ -194,7 +293,12 @@ class GameApp {
     // Start Battle
     document.getElementById('btnStartBattle').addEventListener('click', () => {
       audio.playBattleStart();
-      this.startBattle();
+      if (this.gameMode === 'tournament') {
+        this._startNewTournament();
+      } else {
+        this.tourney.active = false;
+        this.startBattle();
+      }
     });
 
     // Guard & Charge
@@ -203,26 +307,61 @@ class GameApp {
       this._handleActiveAction(GUARD_ACTION);
     });
 
-    // Speed toggle
+    // 3vs3 Switch button
+    document.getElementById('btnSwitch').addEventListener('click', () => {
+      if (this.busy || !this.battleState || this.battleState.winner) return;
+      audio.playClick();
+      this._openSwitchModal(false);
+    });
+    document.getElementById('btnCloseSwitchModal').addEventListener('click', () => {
+      if (this.forcedSwitchPending) return;
+      audio.playClick();
+      document.getElementById('switchModal').classList.add('hidden');
+    });
+
+    // Speed toggle (synced with 3D VFX speed!)
     document.getElementById('btnSpeed').addEventListener('click', () => {
       audio.playClick();
       this.speedMult = this.speedMult === 1 ? 2 : 1;
+      this.arena.setVfxSpeed(this.speedMult);
       document.getElementById('btnSpeed').textContent = `⏩ ${this.speedMult}x`;
+      document.getElementById('btnSpeed').classList.toggle('active', this.speedMult === 2);
     });
 
     // Mute toggles
     const toggleMute = () => {
       const m = audio.toggleMute();
-      document.getElementById('btnMuteLobby').textContent = m ? '🔇 사운드 OFF' : '🔊 사운드 ON';
+      document.getElementById('btnMuteLobby').textContent = m ? '🔇' : '🔊';
       document.getElementById('btnMuteBattle').textContent = m ? '🔇' : '🔊';
     };
     document.getElementById('btnMuteLobby').addEventListener('click', toggleMute);
     document.getElementById('btnMuteBattle').addEventListener('click', toggleMute);
 
-    // Log toggle
+    // Log toggle (syncs .active cleanly!)
     document.getElementById('btnLogToggle').addEventListener('click', () => {
       audio.playClick();
-      document.getElementById('battleLog').classList.toggle('hidden');
+      const logEl = document.getElementById('battleLog');
+      const open = !logEl.classList.toggle('hidden');
+      document.getElementById('btnLogToggle').classList.toggle('active', open);
+    });
+
+    // Tutorial modal
+    document.getElementById('btnTutorialLobby').addEventListener('click', () => {
+      audio.playClick();
+      this._openTutorial();
+    });
+    document.getElementById('btnSkipTutorial').addEventListener('click', () => {
+      audio.playClick();
+      this._closeTutorial();
+    });
+    document.getElementById('btnTutNext').addEventListener('click', () => {
+      audio.playClick();
+      if (this.tutStep < 2) {
+        this.tutStep += 1;
+        this._renderTutorialStep();
+      } else {
+        this._closeTutorial();
+      }
     });
 
     // Audio Mixer Modal
@@ -286,13 +425,35 @@ class GameApp {
       if (e.target.id === 'typeModal') document.getElementById('typeModal').classList.add('hidden');
     });
 
-    // Exit / Rematch
+    // Share Card & Copy Result
+    document.getElementById('btnDownloadCard').addEventListener('click', () => {
+      audio.playClick();
+      if (this.lastResultPayload) downloadShareCard(this.lastResultPayload);
+    });
+    document.getElementById('btnCopyResult').addEventListener('click', async () => {
+      audio.playClick();
+      if (!this.lastResultPayload) return;
+      await copyResultText(this.lastResultPayload);
+      const btn = document.getElementById('btnCopyResult');
+      const prev = btn.textContent;
+      btn.textContent = '✅ 복사 완료!';
+      setTimeout(() => { btn.textContent = prev; }, 1600);
+    });
+
+    // Exit / Rematch / Next Tournament Round
     document.getElementById('btnExitLobby').addEventListener('click', () => this.returnToLobby());
     document.getElementById('btnBackLobby').addEventListener('click', () => this.returnToLobby());
-    document.getElementById('btnRematch').addEventListener('click', () => {
-      audio.playClick();
+    document.getElementById('btnNextRound').addEventListener('click', () => {
+      audio.playBattleStart();
       document.getElementById('resultModal').classList.add('hidden');
+      this.tourney.round += 1;
       this.startBattle();
+    });
+    document.getElementById('btnRematch').addEventListener('click', () => {
+      audio.playBattleStart();
+      document.getElementById('resultModal').classList.add('hidden');
+      if (this.gameMode === 'tournament') this._startNewTournament();
+      else this.startBattle();
     });
   }
 
@@ -303,15 +464,54 @@ class GameApp {
   }
 
   _renderLobby() {
-    const isMulti = this.gameMode === 'multi';
-    document.getElementById('tabSlotPlayer').textContent = isMulti ? '1. 🔵 1P 에이전트' : '1. 내 에이전트 선택';
-    document.getElementById('tabSlotEnemy').textContent = isMulti ? '2. 🔴 2P 에이전트' : '2. 상대 AI 선택';
-    document.getElementById('diffGroup').classList.toggle('hidden', isMulti);
-    document.getElementById('multiHint').classList.toggle('hidden', !isMulti);
-    document.getElementById('btnRandomEnemy').textContent = isMulti ? '🎲 양측 랜덤' : '🎲 랜덤 상대';
-    document.getElementById('btnStartBattle').textContent = isMulti
-      ? '⚔️ 1P vs 2P 로컬 결투 시작'
-      : '⚔️ 1 vs 1 결투 시작 (vs AI)';
+    const m = this.gameMode;
+    const tabP = document.getElementById('tabSlotPlayer');
+    const tabE = document.getElementById('tabSlotEnemy');
+    const diffGrp = document.getElementById('diffGroup');
+    const hint = document.getElementById('modeInfoHint');
+    const randBtn = document.getElementById('btnRandomEnemy');
+    const startBtn = document.getElementById('btnStartBattle');
+
+    document.getElementById('matchupSingleRow').classList.toggle('hidden', m === 'team3v3');
+    document.getElementById('matchupTeamRow').classList.toggle('hidden', m !== 'team3v3');
+
+    if (m === 'single') {
+      tabP.textContent = '1. 내 에이전트 선택';
+      tabE.textContent = '2. 상대 AI 선택';
+      tabE.classList.remove('hidden');
+      diffGrp.classList.remove('hidden');
+      hint.classList.add('hidden');
+      randBtn.textContent = '🎲 랜덤 상대';
+      startBtn.textContent = '⚔️ 1 vs 1 결투 시작 (vs AI)';
+    } else if (m === 'multi') {
+      tabP.textContent = '1. 🔵 1P 에이전트';
+      tabE.textContent = '2. 🔴 2P 에이전트';
+      tabE.classList.remove('hidden');
+      diffGrp.classList.add('hidden');
+      hint.classList.remove('hidden');
+      hint.textContent = `👥 한 PC 1P·2P 교대 대전 (현재 ${this.multiScore.p1}승 : ${this.multiScore.p2}승)`;
+      randBtn.textContent = '🎲 양측 랜덤';
+      startBtn.textContent = '⚔️ 1P vs 2P 로컬 결투 시작';
+    } else if (m === 'tournament') {
+      tabP.textContent = '🏆 출전 에이전트 선택';
+      tabE.classList.add('hidden');
+      diffGrp.classList.add('hidden');
+      hint.classList.remove('hidden');
+      const best = JSON.parse(localStorage.getItem('aa_tourney_best') || '{"clears":0,"bestTurns":0}');
+      hint.textContent = best.clears > 0
+        ? `🏆 우승 ${best.clears}회 · 최단 ${best.bestTurns}턴 클리어`
+        : '🏆 5명의 AI 라이벌 연속 격파 도전! (R5 보스)';
+      randBtn.textContent = '🎲 랜덤 출전';
+      startBtn.textContent = '🏆 5연승 AI 패권 토너먼트 시작';
+    } else if (m === 'team3v3') {
+      tabP.textContent = '1. 🔵 내 팀 3체 편성';
+      tabE.textContent = '2. 🔴 상대 AI 3체';
+      tabE.classList.remove('hidden');
+      diffGrp.classList.remove('hidden');
+      hint.classList.add('hidden');
+      randBtn.textContent = '🎲 팀 랜덤';
+      startBtn.textContent = '🔥 3 vs 3 포켓몬식 팀 배틀 시작';
+    }
 
     this._renderRoster();
     this._renderDetail(AGENT_MAP[this.previewAgentId]);
@@ -320,12 +520,28 @@ class GameApp {
 
   _renderRoster() {
     const grid = document.getElementById('rosterGrid');
-    const isMulti = this.gameMode === 'multi';
+    const m = this.gameMode;
     const list = this.typeFilter === 'ALL' ? AGENTS : AGENTS.filter(a => a.type === this.typeFilter);
+
     grid.innerHTML = list.map(a => {
       const t = TYPES[a.type];
-      const isP = a.id === this.playerAgentId;
-      const isE = a.id === this.enemyAgentId;
+      let isP = false, isE = false, badge = '';
+      if (m === 'team3v3') {
+        const pIdx = this.playerTeamIds.indexOf(a.id);
+        const eIdx = this.enemyTeamIds.indexOf(a.id);
+        isP = pIdx >= 0;
+        isE = eIdx >= 0;
+        if (isP && isE) badge = `<span class="pick-badge both">P${pIdx + 1}·E${eIdx + 1}</span>`;
+        else if (isP) badge = `<span class="pick-badge p1">팀 ${pIdx + 1}</span>`;
+        else if (isE) badge = `<span class="pick-badge ai">적 ${eIdx + 1}</span>`;
+      } else {
+        isP = a.id === this.playerAgentId;
+        isE = m !== 'tournament' && a.id === this.enemyAgentId;
+        if (isP && isE) badge = `<span class="pick-badge both">${m === 'multi' ? '1P·2P' : '미러'}</span>`;
+        else if (isP) badge = `<span class="pick-badge p1">${m === 'multi' ? '1P' : '내 팀'}</span>`;
+        else if (isE) badge = `<span class="pick-badge ai">${m === 'multi' ? '2P' : '상대'}</span>`;
+      }
+
       const isPrev = a.id === this.previewAgentId;
       const cls = [
         'roster-item',
@@ -333,10 +549,6 @@ class GameApp {
         isE ? 'is-enemy' : '',
         isPrev ? 'is-preview' : ''
       ].join(' ');
-      let badge = '';
-      if (isP && isE) badge = `<span class="pick-badge both">${isMulti ? '1P·2P' : '미러'}</span>`;
-      else if (isP) badge = `<span class="pick-badge p1">${isMulti ? '1P' : '내 팀'}</span>`;
-      else if (isE) badge = `<span class="pick-badge ai">${isMulti ? '2P' : '상대'}</span>`;
       return `
         <div class="${cls}" data-id="${a.id}">
           <img class="roster-thumb" src="${a.img}" alt="${a.name}" />
@@ -353,8 +565,21 @@ class GameApp {
       el.addEventListener('click', () => {
         audio.playClick();
         const id = el.dataset.id;
-        if (this.pickSlot === 'player') this.playerAgentId = id;
-        else this.enemyAgentId = id;
+        if (this.gameMode === 'team3v3') {
+          const arr = this.pickSlot === 'player' ? this.playerTeamIds : this.enemyTeamIds;
+          const exists = arr.indexOf(id);
+          if (exists >= 0) {
+            // Move clicked unit to lead slot (index 0)
+            arr.splice(exists, 1);
+            arr.unshift(id);
+          } else {
+            arr.pop();
+            arr.unshift(id);
+          }
+        } else {
+          if (this.pickSlot === 'player') this.playerAgentId = id;
+          else this.enemyAgentId = id;
+        }
         this.previewAgentId = id;
         this._renderLobby();
         this._showPreview(id);
@@ -364,6 +589,7 @@ class GameApp {
 
   _renderDetail(a) {
     const t = TYPES[a.type];
+    const flavor = AGENT_FLAVOR[a.id];
     const box = document.getElementById('agentDetailBox');
     box.innerHTML = `
       <div class="det-head">
@@ -373,6 +599,7 @@ class GameApp {
           <div class="det-sub">${a.en} · ${a.dev} · ${a.role}</div>
         </div>
       </div>
+      ${flavor ? `<div class="trivia-bar">💡 ${flavor.trivia}</div>` : ''}
       <div class="stat-bars">
         <div class="stat-chip"><div class="sk">HP</div><div class="sv" style="color:#4ade80;">${Math.round(a.stats.hp * 1.8)}</div></div>
         <div class="stat-chip"><div class="sk">TK</div><div class="sv" style="color:#38bdf8;">${a.stats.tk}</div></div>
@@ -402,50 +629,128 @@ class GameApp {
   }
 
   _renderMatchupSlots() {
+    if (this.gameMode === 'team3v3') {
+      const renderCol = (elId, title, ids, isAi) => {
+        document.getElementById(elId).innerHTML = `
+          <div class="team-col-title ${isAi ? 'ai' : ''}">${title}</div>
+          <div class="team-mini-list">
+            ${ids.map((id, i) => {
+              const a = AGENT_MAP[id];
+              return `<div class="team-mini-slot" title="${a.name}"><img src="${a.img}" alt="${a.name}" /><span class="slot-num">${i + 1}</span></div>`;
+            }).join('')}
+          </div>
+        `;
+      };
+      renderCol('teamPreviewPlayer', '🔵 내 팀 (선봉 1번)', this.playerTeamIds, false);
+      renderCol('teamPreviewEnemy', '🔴 상대 AI 팀', this.enemyTeamIds, true);
+      return;
+    }
+
     const p = AGENT_MAP[this.playerAgentId];
     const e = AGENT_MAP[this.enemyAgentId];
     const isMulti = this.gameMode === 'multi';
+    const isTourney = this.gameMode === 'tournament';
+
     document.getElementById('slotPlayer').innerHTML = `
       <img src="${p.img}" alt="${p.name}" />
       <div style="min-width:0;">
-        <div class="ms-lbl" style="color:#67e8f9;">${isMulti ? '🔵 1P' : '내 에이전트'}</div>
+        <div class="ms-lbl" style="color:#67e8f9;">${isMulti ? '🔵 1P' : isTourney ? '🏆 도전자' : '내 에이전트'}</div>
         <div class="ms-name">${p.name}</div>
       </div>
     `;
-    document.getElementById('slotEnemy').innerHTML = `
-      <img src="${e.img}" alt="${e.name}" />
-      <div style="min-width:0;">
-        <div class="ms-lbl" style="color:#fda4af;">${isMulti ? '🔴 2P' : '상대 AI'}</div>
-        <div class="ms-name">${e.name}</div>
-      </div>
-    `;
+    document.getElementById('slotEnemy').innerHTML = isTourney
+      ? `
+        <div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;font-size:20px;">🏆</div>
+        <div style="min-width:0;">
+          <div class="ms-lbl" style="color:#fde047;">5라운드 연승전</div>
+          <div class="ms-name">랜덤 라이벌 × 5</div>
+        </div>
+      `
+      : `
+        <img src="${e.img}" alt="${e.name}" />
+        <div style="min-width:0;">
+          <div class="ms-lbl" style="color:#fda4af;">${isMulti ? '🔴 2P' : '상대 AI'}</div>
+          <div class="ms-name">${e.name}</div>
+        </div>
+      `;
+  }
+
+  // ==================== TOURNAMENT SETUP ====================
+  _startNewTournament() {
+    const pool = AGENTS.filter(a => a.id !== this.playerAgentId).sort(() => Math.random() - 0.5);
+    this.tourney = {
+      active: true,
+      round: 0,
+      opponents: pool.slice(0, 5).map(a => a.id),
+      totalTurns: 0,
+      totalDamage: 0,
+      carryHpRatio: 1.0,
+      carryTkRatio: 0.55
+    };
+    this.startBattle();
+  }
+
+  _getCurrentAiDifficulty() {
+    if (this.gameMode === 'tournament') {
+      const r = this.tourney.round;
+      if (r === 0) return 'easy';
+      if (r <= 2) return 'normal';
+      return 'hard';
+    }
+    return this.difficulty;
   }
 
   // ==================== BATTLE FLOW ====================
-
   async startBattle() {
     this.busy = true;
+    this.forcedSwitchPending = false;
     this.logs = [];
     document.getElementById('battleLog').innerHTML = '';
     document.getElementById('battleLog').classList.add('hidden');
+    document.getElementById('btnLogToggle').classList.remove('active');
     document.getElementById('lobbyScreen').classList.add('hidden');
     document.getElementById('battleScreen').classList.remove('hidden');
     document.getElementById('resultModal').classList.add('hidden');
+    document.getElementById('switchModal').classList.add('hidden');
 
-    this.battleState = createBattleState(this.playerAgentId, this.enemyAgentId);
+    if (this.gameMode === 'team3v3') {
+      this.battleState = createTeamBattleState(this.playerTeamIds, this.enemyTeamIds);
+    } else if (this.gameMode === 'tournament') {
+      const oppId = this.tourney.opponents[this.tourney.round];
+      this.battleState = createBattleState(this.playerAgentId, oppId);
+      // Carry over healed HP/TK from previous round
+      if (this.tourney.round > 0) {
+        const pf = this.battleState.fighters.player;
+        pf.hp = Math.min(pf.maxHp, Math.max(Math.round(pf.maxHp * 0.45), Math.round(pf.maxHp * this.tourney.carryHpRatio)));
+        pf.tk = Math.min(pf.maxTk, Math.round(pf.maxTk * this.tourney.carryTkRatio));
+      }
+      // Round 5 Final Boss gets +15% Max HP!
+      if (this.tourney.round === 4) {
+        const ef = this.battleState.fighters.enemy;
+        ef.maxHp = Math.round(ef.maxHp * 1.15);
+        ef.hp = ef.maxHp;
+      }
+    } else {
+      this.battleState = createBattleState(this.playerAgentId, this.enemyAgentId, {
+        isAlternating2P: this.gameMode === 'multi'
+      });
+    }
+
     const pAgent = this.battleState.fighters.player.agent;
     const eAgent = this.battleState.fighters.enemy.agent;
 
+    document.getElementById('btnSwitch').classList.toggle('hidden', this.gameMode !== 'team3v3');
+    this._renderModeStatusBar();
     this._setCaption(`${pAgent.name} vs ${eAgent.name} — 프로토콜 아레나 접속!`);
     await this.arena.loadBattleUnits(pAgent, eAgent);
+    this.arena.setVfxSpeed(this.speedMult);
     this._renderHud();
     this._renderCommands();
     this._setDockLocked(true);
 
-    audio.startBgm(false);
-    await sleep(600 / this.speedMult);
+    audio.startBgm(this.gameMode === 'tournament' && this.tourney.round === 4);
+    await sleep(550 / this.speedMult);
 
-    // Opening passives (e.g., Kakao Seontok)
     const openEvs = applyOpeningPassives(this.battleState);
     for (const ev of openEvs) {
       await this._playEvent(ev);
@@ -461,6 +766,31 @@ class GameApp {
       this._setDockLocked(false);
     }
     this.busy = false;
+  }
+
+  _renderModeStatusBar() {
+    const bar = document.getElementById('modeStatusBar');
+    if (this.gameMode === 'multi') {
+      bar.classList.remove('hidden');
+      bar.innerHTML = `
+        <span>🔵 1P <strong>${this.multiScore.p1}</strong> : <strong>${this.multiScore.p2}</strong> 🔴 2P</span>
+        <button class="score-reset-btn" id="btnReset2PScore" title="전적 초기화">↺</button>
+      `;
+      document.getElementById('btnReset2PScore').addEventListener('click', () => {
+        audio.playClick();
+        this.multiScore = { p1: 0, p2: 0 };
+        this._renderModeStatusBar();
+      });
+    } else if (this.gameMode === 'tournament') {
+      bar.classList.remove('hidden');
+      const r = this.tourney.round + 1;
+      bar.innerHTML = `<span>🏆 ROUND ${r} / 5 ${r === 5 ? '· 👑 FINAL BOSS' : ''}</span>`;
+    } else if (this.gameMode === 'team3v3') {
+      bar.classList.remove('hidden');
+      bar.innerHTML = `<span>🔥 3 vs 3 팀 배틀 (상성 1.5x / 0.7x)</span>`;
+    } else {
+      bar.classList.add('hidden');
+    }
   }
 
   _beginMultiRound() {
@@ -484,17 +814,91 @@ class GameApp {
     audio.playClick();
     audio.playBgm('lobby', 0.7);
     this.arena.setTimeScale(1.0);
+    this.tourney.active = false;
+    this.forcedSwitchPending = false;
     document.getElementById('battleScreen').classList.add('hidden');
     document.getElementById('resultModal').classList.add('hidden');
+    document.getElementById('switchModal').classList.add('hidden');
     document.getElementById('lobbyScreen').classList.remove('hidden');
     this._renderLobby();
     this._showPreview(this.previewAgentId);
   }
 
+  // ==================== 3vs3 SWITCH MODAL ====================
+  _openSwitchModal(forced = false) {
+    const bench = getAliveBench(this.battleState, 'player');
+    if (bench.length === 0) return;
+    this.forcedSwitchPending = forced;
+
+    const modal = document.getElementById('switchModal');
+    const opp = this.battleState.fighters.enemy;
+    document.getElementById('btnCloseSwitchModal').style.display = forced ? 'none' : 'inline-flex';
+    document.getElementById('switchModalTitle').textContent = forced
+      ? '💥 에이전트 기절! 다음 주자 선택'
+      : '🔄 출전 에이전트 교체';
+    document.getElementById('switchModalDesc').textContent = forced
+      ? `상대 ${opp.agent.name} (${TYPES[opp.agent.type].icon} ${TYPES[opp.agent.type].name})에 맞설 다음 에이전트를 투입하세요.`
+      : '벤치 에이전트로 즉시 교체합니다. (우선도 +3 선제 교체)';
+
+    const listEl = document.getElementById('switchList');
+    listEl.innerHTML = bench.map(({ fighter, idx }) => {
+      const t = TYPES[fighter.agent.type];
+      const offMult = getTypeMultiplier(fighter.agent.type, opp.agent.type, true);
+      const defMult = getTypeMultiplier(opp.agent.type, fighter.agent.type, true);
+      const tag = offMult > 1
+        ? '<span class="eff-badge eff-super">상성 유리 1.5x</span>'
+        : defMult > 1
+          ? '<span class="eff-badge eff-weak" style="color:#fb7185;">상성 불리</span>'
+          : '<span class="eff-badge eff-stab">보통 1.0x</span>';
+      return `
+        <button class="switch-option" data-sidx="${idx}">
+          <img src="${fighter.agent.img}" alt="${fighter.agent.name}" />
+          <div class="switch-opt-info">
+            <div class="switch-opt-name">${fighter.agent.name} <span style="color:${t.color};font-size:12px;">${t.icon} ${t.name}</span> ${tag}</div>
+            <div class="switch-opt-meta">HP ${fighter.hp} / ${fighter.maxHp} · TK ${fighter.tk} / ${fighter.maxTk}</div>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.switch-option').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const sidx = Number(btn.dataset.sidx);
+        modal.classList.add('hidden');
+        if (this.forcedSwitchPending) {
+          this.forcedSwitchPending = false;
+          await this._executeForcedPlayerSwitch(sidx);
+        } else {
+          this._handleActiveAction({
+            id: '__switch__',
+            name: '에이전트 교체',
+            kind: 'switch',
+            switchIdx: sidx,
+            priority: 3,
+            cost: 0
+          });
+        }
+      });
+    });
+
+    modal.classList.remove('hidden');
+  }
+
+  async _executeForcedPlayerSwitch(newIdx) {
+    this.busy = true;
+    const evs = switchFighter(this.battleState, 'player', newIdx);
+    for (const ev of evs) await this._playEvent(ev);
+    this.arena.setCameraPreset('IDLE_BATTLE');
+    this._syncStatusVisuals();
+    this._renderHud();
+    this._renderCommands();
+    this._setCaption(`TURN ${String(this.battleState.turn).padStart(2, '0')} — 행동을 선택하세요!`);
+    this._setDockLocked(false);
+    this.busy = false;
+  }
+
   async _handleActiveAction(action) {
-    if (this.gameMode === 'multi') {
-      return this._handleMultiAction(action);
-    }
+    if (this.gameMode === 'multi') return this._handleMultiAction(action);
     return this._handleSingleAction(action);
   }
 
@@ -517,22 +921,16 @@ class GameApp {
     this.roundStepIndex += 1;
 
     const evs = executeSingleAction(this.battleState, side, action, actedFirst);
-    for (const ev of evs) {
-      await this._playEvent(ev);
-    }
+    for (const ev of evs) await this._playEvent(ev);
 
-    // Check if round finished (both players acted) and nobody is KO
     if (!this.battleState.winner && this.roundQueue.length === 0) {
       const endEvs = resolveTurnEnd(this.battleState, { preserveGuards: true });
-      for (const ev of endEvs) {
-        await this._playEvent(ev);
-      }
+      for (const ev of endEvs) await this._playEvent(ev);
     }
 
     this._syncStatusVisuals();
     this._renderHud();
 
-    // Update pinch BGM speed
     const pRatio = this.battleState.fighters.player.hp / this.battleState.fighters.player.maxHp;
     const eRatio = this.battleState.fighters.enemy.hp / this.battleState.fighters.enemy.maxHp;
     audio.setBgmPinch(pRatio <= 0.30 || eRatio <= 0.30);
@@ -555,16 +953,18 @@ class GameApp {
       return;
     }
 
-    if (playerAction.kind === 'guard') {
-      audio.playShield();
-    } else {
-      audio.playSkillLock(playerAction.intensity === 'ultimate');
-    }
+    if (playerAction.kind === 'guard') audio.playShield();
+    else if (playerAction.kind === 'switch') audio.playClick();
+    else audio.playSkillLock(playerAction.intensity === 'ultimate');
+
     this.busy = true;
     this._setDockLocked(true);
 
-    const enemyAction = chooseAiAction(this.battleState, 'enemy', this.difficulty);
+    const aiDiff = this._getCurrentAiDifficulty();
+    const enemyAction = chooseAiAction(this.battleState, 'enemy', aiDiff);
     const order = resolveActionOrder(this.battleState, playerAction, enemyAction);
+
+    let playerNeedsForcedSwitch = false;
 
     for (let i = 0; i < order.length; i++) {
       const side = order[i];
@@ -572,14 +972,36 @@ class GameApp {
       const evs = executeSingleAction(this.battleState, side, act, i === 0);
       for (const ev of evs) {
         await this._playEvent(ev);
+        if (ev.type === 'FAINT') {
+          if (ev.side === 'enemy') {
+            const nextIdx = chooseAiSwitchTarget(this.battleState, 'enemy');
+            if (nextIdx >= 0) {
+              const swEvs = switchFighter(this.battleState, 'enemy', nextIdx);
+              for (const se of swEvs) await this._playEvent(se);
+            }
+          } else {
+            playerNeedsForcedSwitch = true;
+          }
+        }
       }
-      if (this.battleState.winner) break;
+      if (this.battleState.winner || playerNeedsForcedSwitch) break;
     }
 
     if (!this.battleState.winner) {
       const endEvs = resolveTurnEnd(this.battleState);
       for (const ev of endEvs) {
         await this._playEvent(ev);
+        if (ev.type === 'FAINT') {
+          if (ev.side === 'enemy') {
+            const nextIdx = chooseAiSwitchTarget(this.battleState, 'enemy');
+            if (nextIdx >= 0) {
+              const swEvs = switchFighter(this.battleState, 'enemy', nextIdx);
+              for (const se of swEvs) await this._playEvent(se);
+            }
+          } else {
+            playerNeedsForcedSwitch = true;
+          }
+        }
       }
     }
 
@@ -587,13 +1009,14 @@ class GameApp {
     this._syncStatusVisuals();
     this._renderHud();
 
-    // Update pinch BGM speed
     const pRatio = this.battleState.fighters.player.hp / this.battleState.fighters.player.maxHp;
     const eRatio = this.battleState.fighters.enemy.hp / this.battleState.fighters.enemy.maxHp;
-    audio.setBgmPinch(pRatio <= 0.28 || eRatio <= 0.28);
+    audio.setBgmPinch(pRatio <= 0.30 || eRatio <= 0.30);
 
     if (this.battleState.winner) {
       await this._showResult();
+    } else if (playerNeedsForcedSwitch) {
+      this._openSwitchModal(true);
     } else {
       this._renderCommands();
       this._setCaption(`TURN ${String(this.battleState.turn).padStart(2, '0')} — 행동을 선택하세요!`);
@@ -609,18 +1032,30 @@ class GameApp {
       this._addLog(ev.message);
     }
 
+    if (ev.type === 'SWITCH') {
+      audio.playBuff();
+      await this.arena.swapBattleUnit(ev.side, ev.agent);
+      this._syncStatusVisuals();
+      this._renderHud();
+      await sleep(520 / sp);
+      return;
+    }
+
     if (ev.type === 'CAST') {
       const isUlt = ev.skill.intensity === 'ultimate';
       const u = this.arena.units[ev.side];
+      const agent = this.battleState.fighters[ev.side].agent;
       audio.playCast(isUlt, ev.skill.vfx);
       if (ev.skill.id === 'voice_call_bomb' || ev.skill.id === 'call_for_me') {
         audio.playPhoneRing();
       }
       if (isUlt) {
         this.arena.setCameraPreset('ULT_SWEEP', ev.side);
-        this._showUltimateCutin(this.battleState.fighters[ev.side].agent, ev.skill.name);
-        u?.playMotion('cast', 0.7 / sp);
-        await sleep(820 / sp);
+        this._showUltimateCutin(agent, ev.skill.name);
+        const q = AGENT_FLAVOR[agent.id]?.quote;
+        if (q) this._spawnQuoteBubble(ev.side, q);
+        u?.playMotion('cast', 0.72 / sp);
+        await sleep(Math.max(680, 880 / sp));
       } else {
         this.arena.setCameraPreset('CAST_ZOOM', ev.side);
         u?.playMotion(ev.skill.kind === 'support' ? 'cast' : 'attack', 0.52 / sp);
@@ -638,7 +1073,7 @@ class GameApp {
       this.arena.vfx.playSkillVfx('SHIELD_DOME', ev.vfxType, pos, pos, sp);
       if (ev.tkDelta > 0) this._spawnPopup(ev.side, `+${ev.tkDelta} TK`, 'tk', '방어 태세');
       this._renderHud();
-      await sleep(520 / sp);
+      await sleep(500 / sp);
       return;
     }
 
@@ -649,7 +1084,7 @@ class GameApp {
       this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, target, sp);
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(520 / sp);
+      await sleep(500 / sp);
       return;
     }
 
@@ -660,9 +1095,11 @@ class GameApp {
       this.arena.setCameraPreset('IMPACT_CAM', ev.side);
 
       const vfxDur = this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, end, sp);
-      await sleep(Math.min(340, vfxDur * 550) / sp);
+      if (isUlt && ev.vfx !== 'ULT_CINEMATIC') {
+        this.arena.vfx.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp);
+      }
+      await sleep(Math.min(340, vfxDur * 520) / sp);
 
-      // Impact juice: hitstop + flash + shake + sound + popup
       const defUnit = this.arena.units[ev.side];
       defUnit?.playMotion('hit', 0.38 / sp);
       defUnit?.triggerHitFlash(0.12);
@@ -681,7 +1118,7 @@ class GameApp {
       this._spawnPopup(ev.side, `-${ev.totalDamage}`, pCls, sub);
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(560 / sp);
+      await sleep(540 / sp);
       return;
     }
 
@@ -701,7 +1138,7 @@ class GameApp {
       }
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(480 / sp);
+      await sleep(460 / sp);
       return;
     }
 
@@ -709,7 +1146,7 @@ class GameApp {
       audio.playBuff();
       this._spawnPopup(ev.side, `+${ev.amount} HP`, 'heal', '회복');
       this._renderHud();
-      await sleep(360 / sp);
+      await sleep(340 / sp);
       return;
     }
 
@@ -723,7 +1160,7 @@ class GameApp {
       audio.playDebuff();
       this._spawnPopup(ev.side, `-${ev.amount} TK`, 'weak', '토큰 소멸');
       this._renderHud();
-      await sleep(320 / sp);
+      await sleep(300 / sp);
       return;
     }
 
@@ -733,7 +1170,7 @@ class GameApp {
       this._spawnPopup(ev.side, `${st.icon} ${st.name}`, 'weak');
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(360 / sp);
+      await sleep(340 / sp);
       return;
     }
 
@@ -743,7 +1180,7 @@ class GameApp {
       this.arena.units[ev.side]?.triggerHitFlash(0.09);
       this._spawnPopup(ev.side, `-${ev.damage}`, 'weak');
       this._renderHud();
-      await sleep(420 / sp);
+      await sleep(400 / sp);
       return;
     }
 
@@ -752,22 +1189,22 @@ class GameApp {
       if (ev.type === 'MISS') this._spawnPopup(ev.side, 'MISS!', 'tk');
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(420 / sp);
+      await sleep(380 / sp);
       return;
     }
 
-    if (ev.type === 'KO') {
+    if (ev.type === 'FAINT' || ev.type === 'KO') {
       audio.playKo();
-      this.arena.setTimeScale(0.28);
+      this.arena.setTimeScale(0.30);
       this.arena.triggerShake(0.36, 0.45);
       const koUnit = this.arena.units[ev.side];
-      koUnit?.playMotion('ko', 1.0);
+      koUnit?.playMotion('ko', 0.95);
       const pos = this.arena.getSocketWorldPos(ev.side, 'center');
       const col = TYPES[this.battleState.fighters[ev.side].agent.type].hex;
       this.arena.vfx.spawnKoShatter(pos, col);
-      await sleep(700);
+      await sleep(680);
       this.arena.setTimeScale(1.0);
-      await sleep(550);
+      await sleep(460);
     }
   }
 
@@ -777,12 +1214,24 @@ class GameApp {
     document.getElementById('cutinAgent').textContent = `${agent.name} (${agent.en}) — ULTIMATE`;
     document.getElementById('cutinSkill').textContent = skillName;
     el.classList.remove('hidden');
-    // Restart animation cleanly
     const stripe = el.querySelector('.cutin-stripe');
+    const durMs = Math.max(680, Math.round(900 / this.speedMult));
     stripe.style.animation = 'none';
     stripe.offsetHeight;
-    stripe.style.animation = '';
-    setTimeout(() => el.classList.add('hidden'), 850 / this.speedMult);
+    stripe.style.animation = `cutinSlide ${durMs}ms cubic-bezier(0.22, 1, 0.36, 1) forwards`;
+    setTimeout(() => el.classList.add('hidden'), durMs + 20);
+  }
+
+  _spawnQuoteBubble(side, quote) {
+    const overlay = document.getElementById('fxOverlay');
+    const pt = this.arena.projectToScreen(side, 'top');
+    const div = document.createElement('div');
+    div.className = 'quote-bubble';
+    div.style.left = `${Math.max(150, Math.min(window.innerWidth - 150, pt.x))}px`;
+    div.style.top = `${Math.max(130, pt.y - 16)}px`;
+    div.textContent = `“${quote}”`;
+    overlay.appendChild(div);
+    setTimeout(() => div.remove(), 1700);
   }
 
   _spawnPopup(side, text, cls = 'normal', subText = '') {
@@ -790,8 +1239,10 @@ class GameApp {
     const pt = this.arena.projectToScreen(side, 'top');
     const div = document.createElement('div');
     div.className = `dmg-popup ${cls}`;
-    div.style.left = `${pt.x + (Math.random() - 0.5) * 32}px`;
-    div.style.top = `${Math.max(90, pt.y)}px`;
+    const clampedX = Math.max(70, Math.min(window.innerWidth - 70, pt.x + (Math.random() - 0.5) * 24));
+    const clampedY = Math.max(110, Math.min(window.innerHeight - 190, pt.y));
+    div.style.left = `${clampedX}px`;
+    div.style.top = `${clampedY}px`;
     div.innerHTML = `${text}${subText ? `<span class="sub-tag">${subText}</span>` : ''}`;
     overlay.appendChild(div);
     setTimeout(() => div.remove(), 1100);
@@ -809,8 +1260,8 @@ class GameApp {
     if (!this.battleState) return;
     const isMulti = this.gameMode === 'multi';
     document.getElementById('turnBadge').textContent = `TURN ${String(this.battleState.turn).padStart(2, '0')}`;
-    this._renderFighterHud('enemyHud', this.battleState.fighters.enemy, isMulti ? '🔴 2P' : '상대 AI', isMulti && this.activeSide === 'enemy' && !this.battleState.winner);
     this._renderFighterHud('playerHud', this.battleState.fighters.player, isMulti ? '🔵 1P' : '내 에이전트', isMulti && this.activeSide === 'player' && !this.battleState.winner);
+    this._renderFighterHud('enemyHud', this.battleState.fighters.enemy, isMulti ? '🔴 2P' : (this.gameMode === 'tournament' && this.tourney.round === 4 ? '👑 FINAL BOSS' : '상대 AI'), isMulti && this.activeSide === 'enemy' && !this.battleState.winner);
   }
 
   _renderFighterHud(elId, f, sideLabel, isActiveTurn = false) {
@@ -835,6 +1286,12 @@ class GameApp {
       else if (cur < base) badges.push(`<span class="st-badge" style="color:#f87171;">${stat.toUpperCase()} ↓</span>`);
     }
 
+    let ballsHtml = '';
+    if (this.battleState.isTeam3v3) {
+      const team = this.battleState.teams[f.side];
+      ballsHtml = `<div class="team-balls">${team.map(m => `<span class="tball ${f.side === 'enemy' ? 'ai' : ''} ${m.hp <= 0 ? 'fainted' : ''}" title="${m.agent.name} (${m.hp}/${m.maxHp})"></span>`).join('')}</div>`;
+    }
+
     const el = document.getElementById(elId);
     el.classList.toggle('active-turn', isActiveTurn);
     const existingTrail = el.querySelector('.bar-trail');
@@ -851,6 +1308,7 @@ class GameApp {
             <span class="hud-name">${f.agent.name}</span>
             <span class="hud-type" style="background:${t.color}28;color:${t.color};">${t.icon} ${t.name}</span>
             ${turnTag}
+            ${ballsHtml}
           </div>
           <div class="hud-side">${sideLabel} · 패시브: ${f.agent.passive.name}</div>
         </div>
@@ -871,7 +1329,6 @@ class GameApp {
       <div class="status-row">${badges.join('')}</div>
     `;
 
-    // Trigger delayed red damage trail smoothly on next frame
     requestAnimationFrame(() => {
       const tr = el.querySelector('.bar-trail');
       if (tr) tr.style.width = `${hpPct}%`;
@@ -907,23 +1364,28 @@ class GameApp {
       const check = canUseAction(p, s);
       const cost = getEffectiveSkillCost(p, s);
       const st = TYPES[s.type] || TYPES[p.agent.type];
-      const mult = s.kind === 'attack' ? getTypeMultiplier(s.type, e.agent.type) : 1.0;
+      const mult = s.kind === 'attack' ? getTypeMultiplier(s.type, e.agent.type, this.battleState.isTeam3v3) : 1.0;
+      const isStab = s.kind === 'attack' && s.type === p.agent.type;
       const effHtml = mult > 1
-        ? '<span class="eff-badge eff-super">1.5x 굉장!</span>'
+        ? `<span class="eff-badge eff-super">${mult}x 굉장!</span>`
         : mult < 1
-          ? '<span class="eff-badge eff-weak">0.7x 별로</span>'
-          : '';
+          ? `<span class="eff-badge eff-weak">${mult}x 별로</span>`
+          : isStab
+            ? `<span class="eff-badge eff-stab">자속 1.15x</span>`
+            : '';
+      const prioTag = isMulti && (s.priority || 0) >= 1 ? '<span class="eff-badge eff-super">2P 치명+15%</span>' : '';
       const powText = s.kind === 'support' ? '보조/버프' : `위력 ${s.power}${s.hits ? '×' + s.hits : ''}`;
       const ultReady = check.ok && s.intensity === 'ultimate' ? ' ult-ready' : '';
       return `
         <button class="skill-btn${ultReady}" data-idx="${idx}" data-color="${st.color}" style="border-left-color:${st.color};" ${check.ok ? '' : 'disabled'}>
           <div class="sb-top">
-            <span class="sb-name">${st.icon} ${s.name}</span>
+            <span class="sb-name">${st.icon} ${s.name} <kbd class="kbd-hint">${idx + 1}</kbd></span>
             <span class="sb-cost ${cost === 0 ? 'free' : ''}">${cost === 0 ? '0 TK' : cost + ' TK'}</span>
           </div>
           <div class="sb-meta">
             <span>${powText}</span>
             ${effHtml}
+            ${prioTag}
             ${!check.ok ? `<span style="color:#f87171;">${check.reason}</span>` : ''}
           </div>
           <div class="sb-mobile-desc">${s.desc}</div>
@@ -948,6 +1410,13 @@ class GameApp {
     guardBtn.onmouseenter = () => {
       tooltip.textContent = guardCheck.ok ? GUARD_ACTION.desc : `사용 불가: ${guardCheck.reason}`;
     };
+
+    if (this.gameMode === 'team3v3') {
+      const swBtn = document.getElementById('btnSwitch');
+      const benchCount = getAliveBench(this.battleState, 'player').length;
+      swBtn.disabled = benchCount === 0;
+      swBtn.querySelector('.guard-sub').textContent = `벤치 ${benchCount}체 대기`;
+    }
   }
 
   _setDockLocked(locked) {
@@ -962,45 +1431,131 @@ class GameApp {
     const turnTag = this.battleState ? `[T${this.battleState.turn}] ` : '';
     this.logs.unshift(`${turnTag}${msg}`);
     const el = document.getElementById('battleLog');
-    el.innerHTML = this.logs.slice(0, 40).map(l => `<div class="log-entry">${l}</div>`).join('');
+    el.innerHTML = this.logs.slice(0, 45).map(l => `<div class="log-entry">${l}</div>`).join('');
   }
 
   async _showResult() {
-    const isMulti = this.gameMode === 'multi';
+    const m = this.gameMode;
     const p1Won = this.battleState.winner === 'player';
-    audio.playVictory(isMulti ? true : p1Won);
-    this.arena.setCameraPreset('VICTORY', this.battleState.winner);
-
     const p = this.battleState.fighters.player;
     const e = this.battleState.fighters.enemy;
-    const banner = document.getElementById('resultBanner');
 
-    if (isMulti) {
-      banner.textContent = p1Won ? '🏆 1P VICTORY!' : '🏆 2P VICTORY!';
-      banner.className = `result-banner ${p1Won ? 'p1win' : 'p2win'}`;
-      document.getElementById('resultSub').textContent = p1Won
-        ? `🔵 1P ${p.agent.name}이(가) 🔴 2P ${e.agent.name}을(를) 제압했습니다!`
-        : `🔴 2P ${e.agent.name}이(가) 🔵 1P ${p.agent.name}을(를) 제압했습니다!`;
-      const winF = p1Won ? p : e;
-      document.getElementById('resultStats').innerHTML = `
-        <div class="rs-box"><div class="rk">총 경과 턴</div><div class="rv">${this.battleState.turn} 턴</div></div>
-        <div class="rs-box"><div class="rk">🔵 1P 총 피해 / 최대타</div><div class="rv" style="color:#67e8f9;">${p.telemetry.totalDamageDealt} / ${p.telemetry.maxSingleHit}</div></div>
-        <div class="rs-box"><div class="rk">🔴 2P 총 피해 / 최대타</div><div class="rv" style="color:#fda4af;">${e.telemetry.totalDamageDealt} / ${e.telemetry.maxSingleHit}</div></div>
-        <div class="rs-box"><div class="rk">승자 남은 HP / 치명타</div><div class="rv" style="color:#4ade80;">${winF.hp} HP · ${winF.telemetry.crits}회</div></div>
-      `;
-    } else {
-      banner.textContent = p1Won ? '🏆 VICTORY' : '💥 DEFEAT';
-      banner.className = `result-banner ${p1Won ? 'win' : 'lose'}`;
-      document.getElementById('resultSub').textContent = p1Won
-        ? `${p.agent.name}이(가) ${e.agent.name}을(를) 제압하고 아레나를 장악했습니다!`
-        : `${e.agent.name}에게 패배했습니다. 다른 전략이나 상성으로 재도전해 보세요!`;
-      document.getElementById('resultStats').innerHTML = `
-        <div class="rs-box"><div class="rk">총 경과 턴</div><div class="rv">${this.battleState.turn} 턴</div></div>
-        <div class="rs-box"><div class="rk">입힌 총 피해</div><div class="rv" style="color:#fb923c;">${p.telemetry.totalDamageDealt}</div></div>
-        <div class="rs-box"><div class="rk">최대 단일 타격</div><div class="rv" style="color:#fde047;">${p.telemetry.maxSingleHit}</div></div>
-        <div class="rs-box"><div class="rk">남은 HP / 치명타</div><div class="rv" style="color:#4ade80;">${p.hp} HP · ${p.telemetry.crits}회</div></div>
-      `;
+    if (m === 'multi') {
+      if (p1Won) this.multiScore.p1 += 1;
+      else this.multiScore.p2 += 1;
+      this._renderModeStatusBar();
     }
+
+    audio.playVictory(m === 'multi' ? true : p1Won);
+    this.arena.setCameraPreset('VICTORY', this.battleState.winner);
+
+    const banner = document.getElementById('resultBanner');
+    const nextBtn = document.getElementById('btnNextRound');
+    const rematchBtn = document.getElementById('btnRematch');
+    nextBtn.style.display = 'none';
+    rematchBtn.style.display = 'block';
+
+    let modeLabel = '싱글 1vs1';
+    let headline = p1Won ? '🏆 VICTORY' : '💥 DEFEAT';
+    let subline = '';
+    let statsForCard = [];
+
+    if (m === 'tournament') {
+      modeLabel = `5연승 토너먼트 (R${this.tourney.round + 1}/5)`;
+      this.tourney.totalTurns += this.battleState.turn;
+      this.tourney.totalDamage += p.telemetry.totalDamageDealt;
+
+      if (p1Won && this.tourney.round < 4) {
+        this.tourney.carryHpRatio = Math.min(1.0, (p.hp / p.maxHp) + 0.45);
+        this.tourney.carryTkRatio = Math.min(1.0, (p.tk / p.maxTk) + 0.60);
+        headline = `🏆 ROUND ${this.tourney.round + 1} CLEAR!`;
+        banner.className = 'result-banner win';
+        subline = `${josa(p.agent.name, '이/가')} ${josa(e.agent.name, '을/를')} 격파! 다음 라운드로 HP +45%, TK +60% 회복됩니다.`;
+        nextBtn.style.display = 'block';
+        nextBtn.textContent = `▶ ROUND ${this.tourney.round + 2} / 5 도전`;
+        rematchBtn.style.display = 'none';
+      } else if (p1Won && this.tourney.round === 4) {
+        const best = JSON.parse(localStorage.getItem('aa_tourney_best') || '{"clears":0,"bestTurns":999}');
+        best.clears += 1;
+        best.bestTurns = Math.min(best.bestTurns || 999, this.tourney.totalTurns);
+        localStorage.setItem('aa_tourney_best', JSON.stringify(best));
+        headline = '👑 AI 패권 챔피언!';
+        banner.className = 'result-banner win';
+        subline = `${josa(p.agent.name, '이/가')} 5명의 AI 라이벌을 모두 꺾고 아레나 최강자에 등극했습니다!`;
+        rematchBtn.textContent = '🏆 토너먼트 재도전';
+      } else {
+        headline = `💥 ROUND ${this.tourney.round + 1} 탈락`;
+        banner.className = 'result-banner lose';
+        subline = `${e.agent.name}에게 패배했습니다. (누적 ${this.tourney.round}승 · 총 ${this.tourney.totalTurns}턴)`;
+        rematchBtn.textContent = '🔄 1라운드부터 재도전';
+      }
+      statsForCard = [
+        { label: '달성 라운드', value: `${this.tourney.round + 1} / 5`, color: '#fde047' },
+        { label: '누적 턴 수', value: `${this.tourney.totalTurns} 턴`, color: '#67e8f9' },
+        { label: '누적 총 피해', value: `${this.tourney.totalDamage}`, color: '#fb923c' },
+        { label: '남은 HP', value: `${p.hp} HP`, color: p.hp > 0 ? '#4ade80' : '#fb7185' }
+      ];
+    } else if (m === 'multi') {
+      modeLabel = `로컬 2P (${this.multiScore.p1}승 : ${this.multiScore.p2}승)`;
+      headline = p1Won ? '🏆 1P VICTORY!' : '🏆 2P VICTORY!';
+      banner.className = `result-banner ${p1Won ? 'p1win' : 'p2win'}`;
+      subline = p1Won
+        ? `🔵 1P ${josa(p.agent.name, '이/가')} 🔴 2P ${josa(e.agent.name, '을/를')} 제압했습니다!`
+        : `🔴 2P ${josa(e.agent.name, '이/가')} 🔵 1P ${josa(p.agent.name, '을/를')} 제압했습니다!`;
+      const winF = p1Won ? p : e;
+      rematchBtn.textContent = '🔄 같은 매치 재대결';
+      statsForCard = [
+        { label: '세션 스코어', value: `${this.multiScore.p1}승 : ${this.multiScore.p2}승`, color: '#fde047' },
+        { label: '🔵 1P 피해/최대', value: `${p.telemetry.totalDamageDealt} / ${p.telemetry.maxSingleHit}`, color: '#67e8f9' },
+        { label: '🔴 2P 피해/최대', value: `${e.telemetry.totalDamageDealt} / ${e.telemetry.maxSingleHit}`, color: '#fda4af' },
+        { label: '승자 남은 HP', value: `${winF.hp} HP`, color: '#4ade80' }
+      ];
+    } else if (m === 'team3v3') {
+      modeLabel = '3 vs 3 팀 배틀';
+      headline = p1Won ? '🏆 TEAM VICTORY!' : '💥 TEAM DEFEAT';
+      banner.className = `result-banner ${p1Won ? 'win' : 'lose'}`;
+      const pTotalDmg = this.battleState.teams.player.reduce((acc, f) => acc + f.telemetry.totalDamageDealt, 0);
+      const pMaxHit = Math.max(...this.battleState.teams.player.map(f => f.telemetry.maxSingleHit));
+      const pAlive = this.battleState.teams.player.filter(f => f.hp > 0).length;
+      subline = p1Won
+        ? `내 3인 팀이 상대 AI 팀을 ${this.battleState.turn}턴 만에 제압했습니다! (생존 ${pAlive}/3)`
+        : `상대 AI 팀에게 패배했습니다. 팀 상성 조합을 바꿔 재도전해 보세요!`;
+      rematchBtn.textContent = '🔄 3vs3 재대결';
+      statsForCard = [
+        { label: '총 경과 턴', value: `${this.battleState.turn} 턴`, color: '#67e8f9' },
+        { label: '팀 총 피해량', value: `${pTotalDmg}`, color: '#fb923c' },
+        { label: '팀 최대 타격', value: `${pMaxHit}`, color: '#fde047' },
+        { label: '생존 에이전트', value: `${pAlive} / 3`, color: pAlive > 0 ? '#4ade80' : '#fb7185' }
+      ];
+    } else {
+      banner.className = `result-banner ${p1Won ? 'win' : 'lose'}`;
+      subline = p1Won
+        ? `${josa(p.agent.name, '이/가')} ${josa(e.agent.name, '을/를')} ${this.battleState.turn}턴 만에 제압했습니다!`
+        : `${e.agent.name}에게 패배했습니다. 다른 전략이나 상성으로 재도전해 보세요!`;
+      rematchBtn.textContent = '🔄 같은 매치 재대결';
+      statsForCard = [
+        { label: '총 경과 턴', value: `${this.battleState.turn} 턴`, color: '#67e8f9' },
+        { label: '입힌 총 피해', value: `${p.telemetry.totalDamageDealt}`, color: '#fb923c' },
+        { label: '최대 단일 타격', value: `${p.telemetry.maxSingleHit}`, color: '#fde047' },
+        { label: '남은 HP / 치명타', value: `${p.hp} HP · ${p.telemetry.crits}회`, color: p.hp > 0 ? '#4ade80' : '#fb7185' }
+      ];
+    }
+
+    banner.textContent = headline;
+    document.getElementById('resultSub').textContent = subline;
+    document.getElementById('resultStats').innerHTML = statsForCard.map(st => `
+      <div class="rs-box"><div class="rk">${st.label}</div><div class="rv" style="color:${st.color};">${st.value}</div></div>
+    `).join('');
+
+    this.lastResultPayload = {
+      modeLabel,
+      headline,
+      subline,
+      winnerAgent: p1Won ? p.agent : e.agent,
+      loserAgent: p1Won ? e.agent : p.agent,
+      stats: statsForCard
+    };
+
     document.getElementById('resultModal').classList.remove('hidden');
   }
 }

@@ -77,12 +77,17 @@ function makeLaptop(logoColor = 0x2563eb, logoType = 'M') {
 
 function makeRotaryPhone() {
   const g = new THREE.Group();
-  const black = vinylMat(0x1b1d22, 0.22);
-  const metal = metalMat(0x94a3b8, 0.25, 0.85);
+  const black = vinylMat(0x334155, 0.20);
+  const metal = metalMat(0xe2e8f0, 0.18, 0.88);
+  const ring = neonMat(0x22c55e, 1.4);
 
   const base = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.28), black);
   base.position.y = 0.07;
   g.add(base);
+
+  const glowBase = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.02, 0.30), ring);
+  glowBase.position.y = 0.01;
+  g.add(glowBase);
 
   const slope = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.04, 24), black);
   slope.position.set(0, 0.135, 0.06);
@@ -587,10 +592,15 @@ export const UNIT_BUILDERS = {
       return eg;
     }
 
-    const leader = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), vinylMat(0x111318, 0.18));
+    const leader = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), vinylMat(0x1e2433, 0.16));
     leader.position.y = 0.78;
     leader.scale.set(1.08, 0.95, 0.95);
     body.add(leader);
+
+    const leaderRim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.018, 8, 36), neonMat(0x38bdf8, 1.5));
+    leaderRim.position.y = 0.78;
+    leaderRim.rotation.x = Math.PI / 2.2;
+    props.add(leaderRim);
 
     const leaderEyes = makePillEyes(1.15);
     leaderEyes.position.set(0, 0.82, 0.40);
@@ -676,8 +686,8 @@ export const UNIT_BUILDERS = {
     const face = new THREE.Group();
     const props = new THREE.Group();
 
-    const handMat = vinylMat(0x2b2a27, 0.30);
-    const cuffMat = vinylMat(0xf8f7f4, 0.35);
+    const handMat = vinylMat(0x52525b, 0.22);
+    const cuffMat = neonMat(0xf8fafc, 0.55);
 
     const hand = new THREE.Group();
     hand.position.y = 0.80;
@@ -827,8 +837,8 @@ export const UNIT_BUILDERS = {
     const face = new THREE.Group();
     const props = new THREE.Group();
 
-    const carbon = metalMat(0x262a30, 0.32, 0.85);
-    const seamMat = neonMat(0x2dd4bf, 1.8);
+    const carbon = metalMat(0x3b4454, 0.24, 0.85);
+    const seamMat = neonMat(0x2dd4bf, 2.2);
     const hexGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.26, 6);
     hexGeo.rotateX(Math.PI / 2);
 

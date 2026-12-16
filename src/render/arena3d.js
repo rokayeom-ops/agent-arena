@@ -167,6 +167,7 @@ export class Arena3D {
     this.shakeDecay = 0;
     this.hitstopTimer = 0;
     this.timeScale = 1.0;
+    this.vfxSpeedMult = 1.0;
     this.dimTarget = 1.0;
     this.ultPulse = 0;
 
@@ -308,12 +309,12 @@ export class Arena3D {
       this.reactorRings.push(r);
     }
 
-    // 3. 8 Monumental Cyber Monolith Towers + Sky Searchlight Beams (Colosseum Perimeter)
+    // 3. 8 Monumental Cyber Monolith Towers (+22.5° offset so center backdrop stays open for dark units!)
     const towerMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.28 });
     const towerCount = 8;
-    const towerRadius = 15.2;
+    const towerRadius = 15.6;
     for (let i = 0; i < towerCount; i++) {
-      const a = (i / towerCount) * Math.PI * 2;
+      const a = (i / towerCount) * Math.PI * 2 + Math.PI / 8;
       const h = i % 2 === 0 ? 14.5 : 11.8;
       const tg = new THREE.Group();
       tg.position.set(Math.cos(a) * towerRadius, -2.5, Math.sin(a) * towerRadius);
@@ -541,6 +542,27 @@ export class Arena3D {
     this.dimTarget = 1.0;
   }
 
+  async swapBattleUnit(side, agent) {
+    if (this.units[side]) {
+      this.scene.remove(this.units[side].root);
+    }
+    const u = await createAgentUnit(agent);
+    const pos = this.positions[side];
+    const opp = this.positions[side === 'player' ? 'enemy' : 'player'];
+    u.root.position.copy(pos);
+    u.root.lookAt(opp.x, 0, opp.z);
+    this.scene.add(u.root);
+    this.units[side] = u;
+    u.playMotion('cast', 0.45);
+    const worldPos = this.getSocketWorldPos(side, 'center');
+    this.vfx.playSkillVfx('BUFF_AURA', agent.type, worldPos, worldPos, this.vfxSpeedMult);
+    return u;
+  }
+
+  setVfxSpeed(mult) {
+    this.vfxSpeedMult = Math.max(0.5, Number(mult) || 1);
+  }
+
   setCameraPreset(preset, side = 'player') {
     this.lastPreset = preset;
     this.lastPresetSide = side;
@@ -679,7 +701,7 @@ export class Arena3D {
       if (this.units.enemy) this.units.enemy.update(this.elapsed, dt);
     }
 
-    this.vfx.update(dt);
+    this.vfx.update(dt * this.vfxSpeedMult);
 
     // Smooth camera damp + subtle idle breathing + shake
     const lerpSpeed = Math.min(1, rawDt * 5.2);

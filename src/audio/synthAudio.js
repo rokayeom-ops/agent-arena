@@ -119,11 +119,9 @@ class GameAudioEngine {
   }
 
   preloadAll() {
+    // Preload lightweight SFX lazily; BGM tracks load on demand to avoid decoding spike on first click
     for (const [k, url] of Object.entries(SFX_FILES)) {
       this._loadBuffer(`sfx:${k}`, url);
-    }
-    for (const [k, info] of Object.entries(BGM_TRACKS)) {
-      this._loadBuffer(`bgm:${k}`, info.url);
     }
   }
 

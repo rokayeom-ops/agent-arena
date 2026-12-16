@@ -68,10 +68,12 @@ export const TYPES = {
 
 export const TYPE_ORDER = ['LIFE', 'ORACLE', 'CODE', 'CLOUD', 'LOCAL'];
 
-export function getTypeMultiplier(attackType, defenderType) {
+export function getTypeMultiplier(attackType, defenderType, isTeam3v3 = false) {
   if (!attackType || !defenderType || !TYPES[attackType]) return 1.0;
-  if (TYPES[attackType].strongAgainst === defenderType) return 1.5;
-  if (TYPES[attackType].weakAgainst === defenderType) return 0.7;
+  const strong = isTeam3v3 ? 1.5 : 1.3;
+  const weak = isTeam3v3 ? 0.7 : 0.8;
+  if (TYPES[attackType].strongAgainst === defenderType) return strong;
+  if (TYPES[attackType].weakAgainst === defenderType) return weak;
   return 1.0;
 }
 
