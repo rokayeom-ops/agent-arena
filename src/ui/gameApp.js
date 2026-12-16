@@ -106,6 +106,29 @@ class GameApp {
       });
     });
 
+    // Mobile Lobby bottom sheet tabs (Roster vs Detail)
+    document.querySelectorAll('#mobileLobbyTabs .ml-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        audio.playClick();
+        const tab = btn.dataset.mtab;
+        document.querySelectorAll('#mobileLobbyTabs .ml-tab').forEach(b => b.classList.toggle('active', b === btn));
+        const layout = document.getElementById('lobbyLayout');
+        layout.classList.toggle('mobile-tab-roster', tab === 'roster');
+        layout.classList.toggle('mobile-tab-detail', tab === 'detail');
+      });
+    });
+
+    // Mobile Battle skill descriptions toggle
+    const skillInfoBtn = document.getElementById('btnSkillInfoToggle');
+    if (skillInfoBtn) {
+      skillInfoBtn.addEventListener('click', () => {
+        audio.playClick();
+        const dock = document.getElementById('commandDock');
+        const active = dock.classList.toggle('show-mobile-desc');
+        skillInfoBtn.textContent = active ? 'ℹ️ 닫기' : 'ℹ️ 설명';
+      });
+    }
+
     // Pick slot tabs
     document.querySelectorAll('.pick-tab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -903,6 +926,7 @@ class GameApp {
             ${effHtml}
             ${!check.ok ? `<span style="color:#f87171;">${check.reason}</span>` : ''}
           </div>
+          <div class="sb-mobile-desc">${s.desc}</div>
         </button>
       `;
     }).join('');

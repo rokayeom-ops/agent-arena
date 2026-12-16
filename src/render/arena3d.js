@@ -127,8 +127,13 @@ function createFloorHoloTexture() {
 export class Arena3D {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 860;
+    this.isPortrait = window.innerHeight > window.innerWidth;
+    this.lastPreset = 'IDLE_BATTLE';
+    this.lastPresetSide = 'player';
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile || window.devicePixelRatio < 2, alpha: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.isMobile ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -199,7 +204,8 @@ export class Arena3D {
     this.keyLight = new THREE.DirectionalLight(0xf0f9ff, 1.85);
     this.keyLight.position.set(6, 13, 8);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    const shadowRes = this.isMobile ? 512 : 1024;
+    this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.keyLight.shadow.camera.near = 1;
     this.keyLight.shadow.camera.far = 34;
     this.keyLight.shadow.camera.left = -10;
@@ -388,9 +394,10 @@ export class Arena3D {
     this.orbitalRing2.add(oRing2Mesh);
     this.scene.add(this.orbitalRing2);
 
-    // 5. 28 Rising High-Speed Cyber Data Streams
+    // 5. Rising High-Speed Cyber Data Streams (adaptive for mobile GPU)
     const streamGeo = new THREE.BoxGeometry(0.055, 2.6, 0.055);
-    for (let i = 0; i < 28; i++) {
+    const streamCount = this.isMobile ? 16 : 28;
+    for (let i = 0; i < streamCount; i++) {
       const col = i % 3 === 0 ? 0x00f0ff : i % 3 === 1 ? 0x3b82f6 : 0xa855f7;
       const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.48 });
       const m = new THREE.Mesh(streamGeo, mat);
@@ -415,8 +422,8 @@ export class Arena3D {
       this.distantShapes.push(mesh);
     }
 
-    // 7. Ambient Cyber Starlight Dust
-    const count = 200;
+    // 7. Ambient Cyber Starlight Dust (adaptive for mobile GPU)
+    const count = this.isMobile ? 100 : 200;
     const pts = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       const r = 4.5 + Math.random() * 20;
@@ -440,13 +447,34 @@ export class Arena3D {
       if (!parent) return;
       const w = parent.clientWidth || window.innerWidth;
       const h = parent.clientHeight || window.innerHeight;
-      this.camera.aspect = w / Math.max(1, h);
+      const aspect = w / Math.max(1, h);
+      this.isPortrait = aspect < 0.92;
+      this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h, false);
+      if (this.mode === 'preview') {
+        this._applyPreviewCamera();
+      } else {
+        this.setCameraPreset(this.lastPreset, this.lastPresetSide);
+      }
     };
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', () => setTimeout(resize, 120));
     resize();
     this.resize = resize;
+  }
+
+  _applyPreviewCamera() {
+    if (this.isPortrait) {
+      // Lift character into upper 34% mobile stage window above bottom sheet
+      this.camPosTarget.set(0, 1.85, 5.2);
+      this.camLookTarget.set(0, -0.35, 0);
+      this.camFovTarget = 46;
+    } else {
+      this.camPosTarget.set(0, 1.75, 4.1);
+      this.camLookTarget.set(0, 0.85, 0);
+      this.camFovTarget = 42;
+    }
   }
 
   _setupPreviewDrag() {
@@ -454,16 +482,17 @@ export class Arena3D {
       if (this.mode !== 'preview') return;
       this.previewDragging = true;
       this.previewLastX = e.clientX;
+      try { this.canvas.setPointerCapture(e.pointerId); } catch {}
     });
     window.addEventListener('pointermove', (e) => {
       if (!this.previewDragging) return;
       const dx = e.clientX - this.previewLastX;
       this.previewLastX = e.clientX;
-      this.previewAngle += dx * 0.012;
+      this.previewAngle += dx * 0.013;
     });
-    window.addEventListener('pointerup', () => {
-      this.previewDragging = false;
-    });
+    const endDrag = () => { this.previewDragging = false; };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
   }
 
   clearUnits() {
@@ -487,9 +516,7 @@ export class Arena3D {
     this.scene.add(u.root);
     this.previewUnit = u;
     this.previewAngle = 0.25;
-    this.camPosTarget.set(0, 1.75, 4.1);
-    this.camLookTarget.set(0, 0.85, 0);
-    this.camFovTarget = 42;
+    this._applyPreviewCamera();
     this.dimTarget = 1.0;
     return u;
   }
@@ -515,40 +542,58 @@ export class Arena3D {
   }
 
   setCameraPreset(preset, side = 'player') {
+    this.lastPreset = preset;
+    this.lastPresetSide = side;
+    const mob = this.isPortrait;
+
     if (preset === 'IDLE_BATTLE') {
-      this.camPosTarget.set(-6.5, 3.8, 7.4);
-      this.camLookTarget.set(0.2, 0.45, -0.3);
-      this.camFovTarget = 43;
+      if (mob) {
+        this.camPosTarget.set(-6.6, 5.2, 10.6);
+        this.camLookTarget.set(0.0, 0.15, -0.2);
+        this.camFovTarget = 54;
+      } else {
+        this.camPosTarget.set(-6.5, 3.8, 7.4);
+        this.camLookTarget.set(0.2, 0.45, -0.3);
+        this.camFovTarget = 43;
+      }
       this.dimTarget = 1.0;
       this.ultPulse = 0;
     } else if (preset === 'IDLE_BATTLE_P2') {
-      this.camPosTarget.set(6.5, 3.8, -7.4);
-      this.camLookTarget.set(-0.2, 0.45, 0.3);
-      this.camFovTarget = 43;
+      if (mob) {
+        this.camPosTarget.set(6.6, 5.2, -10.6);
+        this.camLookTarget.set(0.0, 0.15, 0.2);
+        this.camFovTarget = 54;
+      } else {
+        this.camPosTarget.set(6.5, 3.8, -7.4);
+        this.camLookTarget.set(-0.2, 0.45, 0.3);
+        this.camFovTarget = 43;
+      }
       this.dimTarget = 1.0;
       this.ultPulse = 0;
     } else if (preset === 'CAST_ZOOM') {
       const p = this.positions[side];
       const sign = side === 'player' ? 1 : -1;
-      this.camPosTarget.set(p.x - sign * 2.2, 2.0, p.z + sign * 3.1);
-      this.camLookTarget.set(p.x, 0.95, p.z);
-      this.camFovTarget = 38;
+      const dist = mob ? 1.35 : 1.0;
+      this.camPosTarget.set(p.x - sign * 2.2 * dist, 2.0 + (mob ? 0.4 : 0), p.z + sign * 3.1 * dist);
+      this.camLookTarget.set(p.x, 0.9, p.z);
+      this.camFovTarget = mob ? 48 : 38;
     } else if (preset === 'IMPACT_CAM') {
       const p = this.positions[side];
-      this.camPosTarget.set(p.x - 2.6, 2.2, p.z + 3.4);
-      this.camLookTarget.set(p.x, 0.9, p.z);
-      this.camFovTarget = 42;
+      const dist = mob ? 1.35 : 1.0;
+      this.camPosTarget.set(p.x - 2.6 * dist, 2.2 + (mob ? 0.4 : 0), p.z + 3.4 * dist);
+      this.camLookTarget.set(p.x, 0.85, p.z);
+      this.camFovTarget = mob ? 50 : 42;
     } else if (preset === 'ULT_SWEEP') {
-      this.camPosTarget.set(0.4, 2.6, 7.2);
-      this.camLookTarget.set(0, 1.0, 0);
-      this.camFovTarget = 37;
+      this.camPosTarget.set(0.4, mob ? 3.2 : 2.6, mob ? 9.8 : 7.2);
+      this.camLookTarget.set(0, 0.95, 0);
+      this.camFovTarget = mob ? 48 : 37;
       this.dimTarget = 0.42;
       this.ultPulse = 1.0;
     } else if (preset === 'VICTORY') {
       const p = this.positions[side];
-      this.camPosTarget.set(p.x, 2.0, p.z + 3.6);
-      this.camLookTarget.set(p.x, 0.9, p.z);
-      this.camFovTarget = 40;
+      this.camPosTarget.set(p.x, 2.0, p.z + (mob ? 4.8 : 3.6));
+      this.camLookTarget.set(p.x, 0.85, p.z);
+      this.camFovTarget = mob ? 48 : 40;
       this.dimTarget = 1.0;
       this.ultPulse = 0;
     }

@@ -2,7 +2,11 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#040712" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <title>AGENT ARENA — 20종 AI 에이전트 1vs1 3D 배틀</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -43,7 +47,13 @@
         </div>
       </header>
 
-      <div class="lobby-layout">
+      <div class="lobby-layout mobile-tab-roster" id="lobbyLayout">
+        <!-- Mobile-only bottom sheet tab switcher -->
+        <div class="mobile-lobby-tabs" id="mobileLobbyTabs">
+          <button class="ml-tab active" data-mtab="roster">🧩 에이전트 선택 (20)</button>
+          <button class="ml-tab" data-mtab="detail">📋 스탯 · 스킬 상세</button>
+        </div>
+
         <!-- Left: 20 Agent Selector Grid -->
         <aside class="lobby-roster">
           <div class="pick-mode-tabs">
@@ -118,6 +128,7 @@
             <button class="util-btn" id="btnMuteBattle">🔊</button>
             <button class="util-btn" id="btnLogToggle">📜 로그</button>
             <button class="util-btn" id="btnTypeChartBattle">❓ 상성</button>
+            <button class="util-btn mobile-only-btn" id="btnSkillInfoToggle">ℹ️ 설명</button>
             <button class="util-btn danger" id="btnExitLobby">↩ 로비</button>
           </div>
           <div class="caption-bar" id="captionBar">결투를 준비하고 있습니다...</div>
