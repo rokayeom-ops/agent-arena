@@ -42,13 +42,13 @@ export function chooseAiAction(state, side = 'enemy', difficulty = 'normal') {
   if (state.isTeam3v3 && difficulty !== 'easy') {
     const incomingMult = getTypeMultiplier(target.agent.type, actor.agent.type, true);
     const bench = getAliveBench(state, side);
-    if (incomingMult > 1.2 && bench.length > 0 && actor.hp / actor.maxHp > 0.25) {
+    if (incomingMult > 1.2 && bench.length > 0 && actor.hp / actor.maxHp > 0.15) {
       const bestIdx = chooseAiSwitchTarget(state, side);
       if (bestIdx >= 0) {
         const candidate = state.teams[side][bestIdx];
         const candIncoming = getTypeMultiplier(target.agent.type, candidate.agent.type, true);
-        const switchProb = difficulty === 'hard' ? 0.55 : 0.30;
-        if (candIncoming < 1.0 && rng() < switchProb) {
+        const switchProb = difficulty === 'hard' ? 0.65 : 0.42;
+        if (candIncoming <= 1.0 && rng() < switchProb) {
           return {
             id: '__switch__',
             name: '에이전트 교체',

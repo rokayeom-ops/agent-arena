@@ -10,36 +10,42 @@ function loadImg(src) {
   });
 }
 
-export async function downloadShareCard({ modeLabel, headline, subline, winnerAgent, loserAgent, stats }) {
+export async function downloadShareCard({ modeLabel, headline, subline, winnerAgent, loserAgent, stats, isTourneyChampion = false, teamAgents = null }) {
   const W = 1200, H = 630;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d');
 
-  // Deep cyber background gradient
+  // Deep cyber background gradient (Gold tint for Tournament Champion!)
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#040712');
-  bg.addColorStop(0.5, '#0c183b');
-  bg.addColorStop(1, '#1a103c');
+  if (isTourneyChampion) {
+    bg.addColorStop(0, '#0a0714');
+    bg.addColorStop(0.5, '#251a07');
+    bg.addColorStop(1, '#1c0f32');
+  } else {
+    bg.addColorStop(0, '#040712');
+    bg.addColorStop(0.5, '#0c183b');
+    bg.addColorStop(1, '#1a103c');
+  }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
   // Subtle aurora radial glows
   const g1 = ctx.createRadialGradient(260, 260, 20, 260, 260, 320);
-  g1.addColorStop(0, 'rgba(0, 240, 255, 0.28)');
+  g1.addColorStop(0, isTourneyChampion ? 'rgba(250, 204, 21, 0.34)' : 'rgba(0, 240, 255, 0.28)');
   g1.addColorStop(1, 'rgba(0, 240, 255, 0)');
   ctx.fillStyle = g1;
   ctx.fillRect(0, 0, W, H);
 
   const g2 = ctx.createRadialGradient(940, 260, 20, 940, 260, 320);
-  g2.addColorStop(0, 'rgba(168, 85, 247, 0.28)');
+  g2.addColorStop(0, isTourneyChampion ? 'rgba(249, 115, 22, 0.30)' : 'rgba(168, 85, 247, 0.28)');
   g2.addColorStop(1, 'rgba(168, 85, 247, 0)');
   ctx.fillStyle = g2;
   ctx.fillRect(0, 0, W, H);
 
   // Cyber grid lines
-  ctx.strokeStyle = 'rgba(0, 240, 255, 0.08)';
+  ctx.strokeStyle = isTourneyChampion ? 'rgba(250, 204, 21, 0.09)' : 'rgba(0, 240, 255, 0.08)';
   ctx.lineWidth = 1;
   for (let x = 0; x < W; x += 60) {
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
@@ -49,19 +55,28 @@ export async function downloadShareCard({ modeLabel, headline, subline, winnerAg
   }
 
   // Outer neon frame
-  ctx.strokeStyle = '#00f0ff';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = isTourneyChampion ? '#facc15' : '#00f0ff';
+  ctx.lineWidth = isTourneyChampion ? 6 : 4;
   ctx.strokeRect(24, 24, W - 48, H - 48);
 
   // Mode badge
-  ctx.fillStyle = 'rgba(0, 240, 255, 0.16)';
-  ctx.fillRect(60, 52, 340, 42);
-  ctx.strokeStyle = '#00f0ff';
+  ctx.fillStyle = isTourneyChampion ? 'rgba(250, 204, 21, 0.2)' : 'rgba(0, 240, 255, 0.16)';
+  ctx.fillRect(60, 52, 380, 42);
+  ctx.strokeStyle = isTourneyChampion ? '#facc15' : '#00f0ff';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(60, 52, 340, 42);
-  ctx.fillStyle = '#a5f3fc';
+  ctx.strokeRect(60, 52, 380, 42);
+  ctx.fillStyle = isTourneyChampion ? '#fef08a' : '#a5f3fc';
   ctx.font = 'bold 20px sans-serif';
   ctx.fillText(`AGENT ARENA · ${modeLabel}`, 78, 80);
+
+  // Optional 3vs3 team roster line on top-right
+  if (Array.isArray(teamAgents) && teamAgents.length > 0) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`TEAM: ${teamAgents.map(a => a.name).join(' · ')}`, W - 60, 80);
+    ctx.textAlign = 'left';
+  }
 
   // Headline
   ctx.fillStyle = '#fde047';

@@ -570,9 +570,9 @@ export class Arena3D {
 
     if (preset === 'IDLE_BATTLE') {
       if (mob) {
-        this.camPosTarget.set(-6.6, 5.2, 10.6);
-        this.camLookTarget.set(0.0, 0.15, -0.2);
-        this.camFovTarget = 54;
+        this.camPosTarget.set(-7.1, 5.5, 11.6);
+        this.camLookTarget.set(0.0, 0.2, -0.15);
+        this.camFovTarget = 56;
       } else {
         this.camPosTarget.set(-6.5, 3.8, 7.4);
         this.camLookTarget.set(0.2, 0.45, -0.3);
@@ -582,9 +582,9 @@ export class Arena3D {
       this.ultPulse = 0;
     } else if (preset === 'IDLE_BATTLE_P2') {
       if (mob) {
-        this.camPosTarget.set(6.6, 5.2, -10.6);
-        this.camLookTarget.set(0.0, 0.15, 0.2);
-        this.camFovTarget = 54;
+        this.camPosTarget.set(7.1, 5.5, -11.6);
+        this.camLookTarget.set(0.0, 0.2, 0.15);
+        this.camFovTarget = 56;
       } else {
         this.camPosTarget.set(6.5, 3.8, -7.4);
         this.camLookTarget.set(-0.2, 0.45, 0.3);

@@ -298,10 +298,11 @@ export const UNIT_BUILDERS = {
     laptop.rotation.y = Math.PI - 0.18;
     props.add(laptop);
 
-    // Retro Black Rotary Telephone floating beside Pickle!
+    // Retro Black Rotary Telephone floating beside Pickle (elevated & angled for clear visibility!)
     const phone = makeRotaryPhone();
-    phone.position.set(0.68, 0.32, 0.42);
-    phone.rotation.y = -0.45;
+    phone.scale.setScalar(1.14);
+    phone.position.set(0.76, 0.46, 0.44);
+    phone.rotation.y = -0.35;
     props.add(phone);
 
     return {
@@ -310,7 +311,7 @@ export const UNIT_BUILDERS = {
         // Jelly squash & stretch
         const s = Math.sin(t * 3.0) * 0.035;
         clover.scale.set(1 + s, 1 - s, 1);
-        phone.position.y = 0.32 + Math.sin(t * 2.8 + 1) * 0.04;
+        phone.position.y = 0.46 + Math.sin(t * 2.8 + 1) * 0.045;
         const hs = phone.userData.handset;
         if (mode === 'cast' || mode === 'attack') {
           hs.position.y = 0.34 + Math.sin(t * 45) * 0.03;

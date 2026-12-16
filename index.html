@@ -33,7 +33,7 @@
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v2</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v2.1</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
@@ -192,6 +192,24 @@
         <div class="result-banner" id="resultBanner">VICTORY</div>
         <div class="result-sub" id="resultSub"></div>
         <div class="result-stats" id="resultStats"></div>
+        <!-- Tournament Round Clear Reward (3-Pick-1) -->
+        <div class="tourney-reward-box hidden" id="tourneyRewardBox">
+          <div class="tr-title">🎁 라운드 클리어 보상 (1개 선택 후 다음 라운드 진출)</div>
+          <div class="tr-grid" id="tourneyRewardGrid">
+            <button class="tr-btn active" data-reward="heal">
+              <strong>💚 완전 회복</strong>
+              <span>다음 라운드 HP·TK 100%</span>
+            </button>
+            <button class="tr-btn" data-reward="atk">
+              <strong>⚔️ 오버클럭</strong>
+              <span>토너먼트 ATK +12% 누적</span>
+            </button>
+            <button class="tr-btn" data-reward="shield">
+              <strong>🛡️ 프로토콜 실드</strong>
+              <span>다음 판 약점 무효 + 보호막</span>
+            </button>
+          </div>
+        </div>
         <div class="share-actions">
           <button class="ghost-btn" id="btnDownloadCard">📸 결과 카드 저장 (PNG)</button>
           <button class="ghost-btn" id="btnCopyResult">📋 전적 텍스트 복사</button>

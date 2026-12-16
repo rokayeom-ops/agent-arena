@@ -54,7 +54,10 @@ class GameApp {
       totalTurns: 0,
       totalDamage: 0,
       carryHpRatio: 1.0,
-      carryTkRatio: 0.55
+      carryTkRatio: 0.55,
+      atkBonusPct: 0,
+      nextShield: false,
+      selectedReward: 'heal'
     };
 
     // Battle state
@@ -64,6 +67,7 @@ class GameApp {
     this.roundStepIndex = 0;
     this.forcedSwitchPending = false;
     this.busy = false;
+    this.inputLockUntil = 0;
     this.logs = [];
     this.lastResultPayload = null;
     this.tutStep = 0;
@@ -138,10 +142,29 @@ class GameApp {
       if (k === 'l') { document.getElementById('btnLogToggle').click(); return; }
       if (k === 't') { document.getElementById('btnTypeChartBattle').click(); return; }
       if (k === 'x') { document.getElementById('btnSpeed').click(); return; }
-      if (this.busy) return;
+      if (this.busy || performance.now() < this.inputLockUntil) return;
 
       const side = this.gameMode === 'multi' ? this.activeSide : 'player';
       const f = this.battleState.fighters[side];
+
+      // 2P dedicated keys (U/I/O/P/[ or Numpad 1~5) + shared 1~5 fallback
+      const p2KeyMap = { u: 0, i: 1, o: 2, p: 3, numpad1: 0, numpad2: 1, numpad3: 2, numpad4: 3 };
+      const codeLower = (e.code || '').toLowerCase();
+
+      if (this.gameMode === 'multi' && side === 'enemy') {
+        if (k in p2KeyMap || codeLower in p2KeyMap) {
+          const idx = k in p2KeyMap ? p2KeyMap[k] : p2KeyMap[codeLower];
+          const skill = f.agent.skills[idx];
+          if (skill) this._handleActiveAction(skill);
+          return;
+        }
+        if (k === '[' || codeLower === 'numpad5') {
+          e.preventDefault();
+          this._handleActiveAction(GUARD_ACTION);
+          return;
+        }
+      }
+
       if (['1', '2', '3', '4'].includes(k)) {
         const skill = f.agent.skills[Number(k) - 1];
         if (skill) this._handleActiveAction(skill);
@@ -440,11 +463,30 @@ class GameApp {
       setTimeout(() => { btn.textContent = prev; }, 1600);
     });
 
+    // Tournament Reward 3-Pick-1 buttons
+    document.querySelectorAll('#tourneyRewardGrid .tr-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        audio.playClick();
+        this.tourney.selectedReward = btn.dataset.reward;
+        document.querySelectorAll('#tourneyRewardGrid .tr-btn').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+
     // Exit / Rematch / Next Tournament Round
     document.getElementById('btnExitLobby').addEventListener('click', () => this.returnToLobby());
     document.getElementById('btnBackLobby').addEventListener('click', () => this.returnToLobby());
     document.getElementById('btnNextRound').addEventListener('click', () => {
       audio.playBattleStart();
+      if (this.tourney.selectedReward === 'heal') {
+        this.tourney.carryHpRatio = 1.0;
+        this.tourney.carryTkRatio = 1.0;
+        this.tourney.nextShield = false;
+      } else if (this.tourney.selectedReward === 'atk') {
+        this.tourney.atkBonusPct += 12;
+        this.tourney.nextShield = false;
+      } else if (this.tourney.selectedReward === 'shield') {
+        this.tourney.nextShield = true;
+      }
       document.getElementById('resultModal').classList.add('hidden');
       this.tourney.round += 1;
       this.startBattle();
@@ -685,7 +727,10 @@ class GameApp {
       totalTurns: 0,
       totalDamage: 0,
       carryHpRatio: 1.0,
-      carryTkRatio: 0.55
+      carryTkRatio: 0.55,
+      atkBonusPct: 0,
+      nextShield: false,
+      selectedReward: 'heal'
     };
     this.startBattle();
   }
@@ -693,8 +738,8 @@ class GameApp {
   _getCurrentAiDifficulty() {
     if (this.gameMode === 'tournament') {
       const r = this.tourney.round;
-      if (r === 0) return 'easy';
-      if (r <= 2) return 'normal';
+      if (r <= 1) return 'easy';
+      if (r <= 3) return 'normal';
       return 'hard';
     }
     return this.difficulty;
@@ -718,16 +763,19 @@ class GameApp {
     } else if (this.gameMode === 'tournament') {
       const oppId = this.tourney.opponents[this.tourney.round];
       this.battleState = createBattleState(this.playerAgentId, oppId);
-      // Carry over healed HP/TK from previous round
+      // Carry over healed HP/TK + roguelike rewards from previous round
       if (this.tourney.round > 0) {
         const pf = this.battleState.fighters.player;
-        pf.hp = Math.min(pf.maxHp, Math.max(Math.round(pf.maxHp * 0.45), Math.round(pf.maxHp * this.tourney.carryHpRatio)));
+        pf.hp = Math.min(pf.maxHp, Math.max(Math.round(pf.maxHp * 0.55), Math.round(pf.maxHp * this.tourney.carryHpRatio)));
         pf.tk = Math.min(pf.maxTk, Math.round(pf.maxTk * this.tourney.carryTkRatio));
+        pf.tourneyAtkBonus = this.tourney.atkBonusPct || 0;
+        pf.tourneyWeakShield = !!this.tourney.nextShield;
+        if (this.tourney.nextShield) pf.approval = true;
       }
-      // Round 5 Final Boss gets +15% Max HP!
+      // Round 5 Final Boss gets +12% Max HP!
       if (this.tourney.round === 4) {
         const ef = this.battleState.fighters.enemy;
-        ef.maxHp = Math.round(ef.maxHp * 1.15);
+        ef.maxHp = Math.round(ef.maxHp * 1.12);
         ef.hp = ef.maxHp;
       }
     } else {
@@ -784,7 +832,11 @@ class GameApp {
     } else if (this.gameMode === 'tournament') {
       bar.classList.remove('hidden');
       const r = this.tourney.round + 1;
-      bar.innerHTML = `<span>🏆 ROUND ${r} / 5 ${r === 5 ? '· 👑 FINAL BOSS' : ''}</span>`;
+      const buffs = [];
+      if (this.tourney.atkBonusPct > 0) buffs.push(`⚔️+${this.tourney.atkBonusPct}%`);
+      if (this.tourney.nextShield) buffs.push('🛡️실드');
+      const buffTxt = buffs.length ? ` · ${buffs.join(' ')}` : '';
+      bar.innerHTML = `<span>🏆 ROUND ${r} / 5 ${r === 5 ? '· 👑 FINAL BOSS' : ''}${buffTxt}</span>`;
     } else if (this.gameMode === 'team3v3') {
       bar.classList.remove('hidden');
       bar.innerHTML = `<span>🔥 3 vs 3 팀 배틀 (상성 1.5x / 0.7x)</span>`;
@@ -803,10 +855,12 @@ class GameApp {
     this.activeSide = this.roundQueue.shift();
     const f = this.battleState.fighters[this.activeSide];
     const pTag = this.activeSide === 'player' ? '🔵 1P' : '🔴 2P';
+    const keyHint = this.activeSide === 'player' ? '[1~5]' : '[U·I·O·P·[ / 1~5]';
     this.arena.setCameraPreset(this.activeSide === 'player' ? 'IDLE_BATTLE' : 'IDLE_BATTLE_P2');
     this._renderHud();
     this._renderCommands();
-    this._setCaption(`TURN ${String(this.battleState.turn).padStart(2, '0')} — ${pTag} (${f.agent.name}) 차례입니다!`);
+    this._setCaption(`TURN ${String(this.battleState.turn).padStart(2, '0')} — ${pTag} (${f.agent.name}) 차례 ${keyHint}`);
+    this.inputLockUntil = performance.now() + 240;
     this._setDockLocked(false);
   }
 
@@ -816,6 +870,7 @@ class GameApp {
     this.arena.setTimeScale(1.0);
     this.tourney.active = false;
     this.forcedSwitchPending = false;
+    document.getElementById('fxOverlay').innerHTML = '';
     document.getElementById('battleScreen').classList.add('hidden');
     document.getElementById('resultModal').classList.add('hidden');
     document.getElementById('switchModal').classList.add('hidden');
@@ -848,7 +903,7 @@ class GameApp {
       const tag = offMult > 1
         ? '<span class="eff-badge eff-super">상성 유리 1.5x</span>'
         : defMult > 1
-          ? '<span class="eff-badge eff-weak" style="color:#fb7185;">상성 불리</span>'
+          ? '<span class="eff-badge eff-weak" style="color:#fb7185;">상성 불리 0.7x</span>'
           : '<span class="eff-badge eff-stab">보통 1.0x</span>';
       return `
         <button class="switch-option" data-sidx="${idx}">
@@ -965,15 +1020,18 @@ class GameApp {
     const order = resolveActionOrder(this.battleState, playerAction, enemyAction);
 
     let playerNeedsForcedSwitch = false;
+    let enemyFaintedThisTurn = false;
 
     for (let i = 0; i < order.length; i++) {
       const side = order[i];
+      if (this.battleState.fighters[side].hp <= 0) continue;
       const act = side === 'player' ? playerAction : enemyAction;
       const evs = executeSingleAction(this.battleState, side, act, i === 0);
       for (const ev of evs) {
         await this._playEvent(ev);
         if (ev.type === 'FAINT') {
           if (ev.side === 'enemy') {
+            enemyFaintedThisTurn = true;
             const nextIdx = chooseAiSwitchTarget(this.battleState, 'enemy');
             if (nextIdx >= 0) {
               const swEvs = switchFighter(this.battleState, 'enemy', nextIdx);
@@ -984,7 +1042,8 @@ class GameApp {
           }
         }
       }
-      if (this.battleState.winner || playerNeedsForcedSwitch) break;
+      // Critical v2.1 fix: if either fighter fainted on the first action, cancel the dead unit's queued action!
+      if (this.battleState.winner || playerNeedsForcedSwitch || enemyFaintedThisTurn) break;
     }
 
     if (!this.battleState.winner) {
@@ -1003,6 +1062,18 @@ class GameApp {
           }
         }
       }
+    }
+
+    // Safety guard for dual KO or dead active enemy bench
+    if (!this.battleState.winner && this.battleState.fighters.enemy.hp <= 0) {
+      const nextIdx = chooseAiSwitchTarget(this.battleState, 'enemy');
+      if (nextIdx >= 0) {
+        const swEvs = switchFighter(this.battleState, 'enemy', nextIdx);
+        for (const se of swEvs) await this._playEvent(se);
+      }
+    }
+    if (!this.battleState.winner && this.battleState.fighters.player.hp <= 0 && getAliveBench(this.battleState, 'player').length > 0) {
+      playerNeedsForcedSwitch = true;
     }
 
     this.arena.setCameraPreset('IDLE_BATTLE');
@@ -1452,13 +1523,16 @@ class GameApp {
     const banner = document.getElementById('resultBanner');
     const nextBtn = document.getElementById('btnNextRound');
     const rematchBtn = document.getElementById('btnRematch');
+    const rewardBox = document.getElementById('tourneyRewardBox');
     nextBtn.style.display = 'none';
     rematchBtn.style.display = 'block';
+    rewardBox.classList.add('hidden');
 
     let modeLabel = '싱글 1vs1';
     let headline = p1Won ? '🏆 VICTORY' : '💥 DEFEAT';
     let subline = '';
     let statsForCard = [];
+    let isTourneyChampion = false;
 
     if (m === 'tournament') {
       modeLabel = `5연승 토너먼트 (R${this.tourney.round + 1}/5)`;
@@ -1466,15 +1540,19 @@ class GameApp {
       this.tourney.totalDamage += p.telemetry.totalDamageDealt;
 
       if (p1Won && this.tourney.round < 4) {
-        this.tourney.carryHpRatio = Math.min(1.0, (p.hp / p.maxHp) + 0.45);
-        this.tourney.carryTkRatio = Math.min(1.0, (p.tk / p.maxTk) + 0.60);
+        this.tourney.carryHpRatio = Math.min(1.0, (p.hp / p.maxHp) + 0.55);
+        this.tourney.carryTkRatio = Math.min(1.0, (p.tk / p.maxTk) + 0.65);
+        this.tourney.selectedReward = 'heal';
+        document.querySelectorAll('#tourneyRewardGrid .tr-btn').forEach(b => b.classList.toggle('active', b.dataset.reward === 'heal'));
+        rewardBox.classList.remove('hidden');
         headline = `🏆 ROUND ${this.tourney.round + 1} CLEAR!`;
         banner.className = 'result-banner win';
-        subline = `${josa(p.agent.name, '이/가')} ${josa(e.agent.name, '을/를')} 격파! 다음 라운드로 HP +45%, TK +60% 회복됩니다.`;
+        subline = `${josa(p.agent.name, '이/가')} ${josa(e.agent.name, '을/를')} 격파! 기본 회복(+55% HP)에 더해 라운드 보상을 선택하세요.`;
         nextBtn.style.display = 'block';
         nextBtn.textContent = `▶ ROUND ${this.tourney.round + 2} / 5 도전`;
         rematchBtn.style.display = 'none';
       } else if (p1Won && this.tourney.round === 4) {
+        isTourneyChampion = true;
         const best = JSON.parse(localStorage.getItem('aa_tourney_best') || '{"clears":0,"bestTurns":999}');
         best.clears += 1;
         best.bestTurns = Math.min(best.bestTurns || 999, this.tourney.totalTurns);
@@ -1553,7 +1631,9 @@ class GameApp {
       subline,
       winnerAgent: p1Won ? p.agent : e.agent,
       loserAgent: p1Won ? e.agent : p.agent,
-      stats: statsForCard
+      stats: statsForCard,
+      isTourneyChampion,
+      teamAgents: m === 'team3v3' ? this.battleState.teams.player.map(f => f.agent) : null
     };
 
     document.getElementById('resultModal').classList.remove('hidden');

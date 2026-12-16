@@ -47,6 +47,8 @@ export function createFighter(agentId, side) {
     lastHitType: null,
     attackCount: 0,
     devinAtkBonus: 0,
+    tourneyAtkBonus: 0,
+    tourneyWeakShield: false,
     enteredOnce: false,
     flags: {
       museVmUsed: false,
@@ -197,9 +199,9 @@ export function getStat(fighter, stat) {
   for (const m of fighter.modTimers) {
     if (m.stat === stat) pct += m.val;
   }
-  if (stat === 'atk') pct += fighter.devinAtkBonus;
+  if (stat === 'atk') pct += fighter.devinAtkBonus + (fighter.tourneyAtkBonus || 0);
   if (stat === 'spd' && fighter.debuff?.id === 'RATE_LIMIT') pct -= 35;
-  pct = clamp(pct, -50, 60);
+  pct = clamp(pct, -50, 80);
   return Math.max(10, Math.round(base * (1 + pct / 100)));
 }
 
@@ -525,7 +527,8 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   const hits = action.hits || 1;
   let totalDealt = 0;
   let anyCrit = false;
-  const typeMult = getTypeMultiplier(action.type, target.agent.type, state.isTeam3v3);
+  let typeMult = getTypeMultiplier(action.type, target.agent.type, state.isTeam3v3);
+  if (target.tourneyWeakShield && typeMult > 1.0) typeMult = 1.0;
   const stab = action.type === actor.agent.type ? 1.15 : 1.0;
 
   let basePower = action.power || 40;
@@ -774,7 +777,8 @@ export function resolveTurnEnd(state, { preserveGuards = false } = {}) {
       f.devinAtkBonus = Math.min(30, f.devinAtkBonus + 6);
     }
 
-    if (f.hp > 0 && state.turn >= 16) {
+    const suddenTurn = state.isTeam3v3 ? 28 : 16;
+    if (f.hp > 0 && state.turn >= suddenTurn) {
       const sd = Math.max(6, Math.round(f.maxHp * 0.08));
       f.hp = Math.max(0, f.hp - sd);
       events.push({
