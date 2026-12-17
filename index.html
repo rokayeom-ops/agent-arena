@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#040712" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -33,7 +33,7 @@
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v2.2</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v2.5</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
@@ -46,7 +46,7 @@
           <button class="ghost-btn" id="btnTutorialLobby">📖 가이드</button>
           <button class="ghost-btn" id="btnAudioMixerLobby">🎵 믹서</button>
           <button class="ghost-btn" id="btnTypeChartLobby">📊 상성표</button>
-          <button class="ghost-btn" id="btnMuteLobby">🔊</button>
+          <button class="ghost-btn" id="btnMuteLobby" aria-label="음소거 전환">🔊</button>
         </div>
       </header>
 
@@ -136,18 +136,19 @@
             <div class="mode-status-bar hidden" id="modeStatusBar"></div>
           </div>
           <div class="battle-utility">
-            <button class="util-btn" id="btnSpeed" title="단축키 X">⏩ 1x</button>
-            <button class="util-btn" id="btnAudioMixerBattle">🎵 믹서</button>
-            <button class="util-btn" id="btnMuteBattle">🔊</button>
+            <button class="util-btn" id="btnSpeed" title="단축키 X" aria-label="배속 전환">⏩ 1x</button>
+            <button class="util-btn desktop-only-util" id="btnAudioMixerBattle">🎵 믹서</button>
+            <button class="util-btn desktop-only-util" id="btnMuteBattle" aria-label="음소거 전환">🔊</button>
             <button class="util-btn" id="btnLogToggle" title="단축키 L">📜 로그</button>
-            <button class="util-btn" id="btnTypeChartBattle" title="단축키 T">❓ 상성</button>
+            <button class="util-btn desktop-only-util" id="btnTypeChartBattle" title="단축키 T">❓ 상성</button>
             <button class="util-btn mobile-only-btn" id="btnSkillInfoToggle">ℹ️ 설명</button>
-            <button class="util-btn danger" id="btnExitLobby">↩ 로비</button>
+            <button class="util-btn mobile-only-btn" id="btnBattleMenu" aria-label="전투 메뉴 열기">⚙️ 메뉴</button>
+            <button class="util-btn danger desktop-only-util" id="btnExitLobby">↩ 로비</button>
           </div>
-          <div class="caption-bar" id="captionBar">결투를 준비하고 있습니다...</div>
+          <div class="caption-bar" id="captionBar" aria-live="polite" aria-atomic="true">결투를 준비하고 있습니다...</div>
           <div class="last-action-strip hidden" id="lastActionStrip"></div>
           <!-- Dedicated Action Callout Banner (Replaces caption cleanly while an action executes) -->
-          <div class="action-callout hidden" id="actionCallout">
+          <div class="action-callout hidden" id="actionCallout" aria-live="polite" aria-atomic="true">
             <div class="ac-top">
               <span class="ac-order" id="acOrder">1ST · ⚡ SPD 우위</span>
               <span class="ac-actor" id="acActor">🔵 피클</span>
@@ -184,12 +185,28 @@
       </div>
     </section>
 
+    <!-- ==================== MOBILE BATTLE MENU MODAL ==================== -->
+    <div id="battleMenuModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="battleMenuTitle">
+      <div class="modal-card battle-menu-card">
+        <div class="modal-head">
+          <h2 id="battleMenuTitle">⚙️ 전투 메뉴</h2>
+          <button class="util-btn" id="btnCloseBattleMenu" aria-label="전투 메뉴 닫기">✕</button>
+        </div>
+        <div class="battle-menu-grid">
+          <button class="ghost-btn menu-action-btn" id="btnMenuMixer">🎵 사이버 오디오 믹서</button>
+          <button class="ghost-btn menu-action-btn" id="btnMenuMute">🔊 사운드 음소거 전환</button>
+          <button class="ghost-btn menu-action-btn" id="btnMenuTypeChart">📊 5대 속성 상성표 보기</button>
+          <button class="ghost-btn menu-action-btn danger" id="btnMenuExitLobby">↩ 로비로 나가기</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== 3vs3 SWITCH MODAL ==================== -->
-    <div id="switchModal" class="modal hidden">
+    <div id="switchModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="switchModalTitle">
       <div class="modal-card switch-card">
         <div class="modal-head">
           <h2 id="switchModalTitle">🔄 출전 에이전트 교체</h2>
-          <button class="util-btn" id="btnCloseSwitchModal">✕</button>
+          <button class="util-btn" id="btnCloseSwitchModal" aria-label="교체 창 닫기">✕</button>
         </div>
         <p class="type-desc" id="switchModalDesc">벤치에 대기 중인 에이전트를 선택해 즉시 투입합니다. (우선도 +3 최우선 발동)</p>
         <div class="switch-list" id="switchList"></div>
@@ -197,7 +214,7 @@
     </div>
 
     <!-- ==================== RESULT MODAL ==================== -->
-    <div id="resultModal" class="modal hidden">
+    <div id="resultModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="resultBanner">
       <div class="modal-card result-card">
         <div class="result-banner" id="resultBanner">VICTORY</div>
         <div class="result-sub" id="resultSub"></div>
@@ -207,8 +224,8 @@
           <div class="tr-title">🎁 라운드 클리어 보상 (1개 선택 후 다음 라운드 진출)</div>
           <div class="tr-grid" id="tourneyRewardGrid">
             <button class="tr-btn active" data-reward="heal">
-              <strong>💚 완전 회복</strong>
-              <span>다음 라운드 HP·TK 100%</span>
+              <strong>💚 완전 회복 · HP+15%</strong>
+              <span>HP·TK 100% + 최대 HP +15% 영구</span>
             </button>
             <button class="tr-btn" data-reward="atk">
               <strong>⚔️ 오버클럭</strong>
@@ -233,10 +250,10 @@
     </div>
 
     <!-- ==================== 10s QUICK TUTORIAL MODAL ==================== -->
-    <div id="tutorialModal" class="modal hidden">
+    <div id="tutorialModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tutModalTitle">
       <div class="modal-card tut-card">
         <div class="modal-head">
-          <h2>⚡ AGENT ARENA 10초 퀵 가이드</h2>
+          <h2 id="tutModalTitle">⚡ AGENT ARENA 10초 퀵 가이드</h2>
           <button class="util-btn" id="btnSkipTutorial">건너뛰기 ✕</button>
         </div>
         <div class="tut-steps" id="tutSteps">
@@ -269,11 +286,11 @@
     </div>
 
     <!-- ==================== AUDIO MIXER MODAL ==================== -->
-    <div id="audioModal" class="modal hidden">
+    <div id="audioModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="audioModalTitle">
       <div class="modal-card audio-card">
         <div class="modal-head">
-          <h2>🎵 사이버 오디오 믹서</h2>
-          <button class="util-btn" id="btnCloseAudioModal">✕</button>
+          <h2 id="audioModalTitle">🎵 사이버 오디오 믹서</h2>
+          <button class="util-btn" id="btnCloseAudioModal" aria-label="오디오 믹서 닫기">✕</button>
         </div>
         <div class="now-playing-box">
           <span class="np-dot"></span>
@@ -281,11 +298,11 @@
         </div>
         <div class="mixer-row">
           <div class="mixer-label"><span>배경음악 (BGM)</span><span id="bgmVolVal">48%</span></div>
-          <input type="range" id="bgmVolSlider" class="cyber-slider" min="0" max="100" value="48" />
+          <input type="range" id="bgmVolSlider" class="cyber-slider" min="0" max="100" value="48" aria-label="배경음악 볼륨" />
         </div>
         <div class="mixer-row">
           <div class="mixer-label"><span>전투·UI 효과음 (SFX)</span><span id="sfxVolVal">80%</span></div>
-          <input type="range" id="sfxVolSlider" class="cyber-slider" min="0" max="100" value="80" />
+          <input type="range" id="sfxVolSlider" class="cyber-slider" min="0" max="100" value="80" aria-label="효과음 볼륨" />
         </div>
         <div class="track-preview-title">사운드트랙 미리듣기 (자체 합성 24종 WAV 내장)</div>
         <div class="track-preview-grid" id="trackPreviewGrid">
@@ -298,11 +315,11 @@
     </div>
 
     <!-- ==================== TYPE CHART MODAL ==================== -->
-    <div id="typeModal" class="modal hidden">
+    <div id="typeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="typeModalTitle">
       <div class="modal-card type-card">
         <div class="modal-head">
-          <h2>5대 프로토콜 속성 상성표</h2>
-          <button class="util-btn" id="btnCloseTypeModal">✕</button>
+          <h2 id="typeModalTitle">5대 프로토콜 속성 상성표</h2>
+          <button class="util-btn" id="btnCloseTypeModal" aria-label="상성표 닫기">✕</button>
         </div>
         <p class="type-desc">
           <strong>1vs1 모드:</strong> 유리 <strong>1.3배</strong> / 불리 <strong>0.8배</strong> &nbsp;|&nbsp;

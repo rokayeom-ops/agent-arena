@@ -50,10 +50,12 @@ export function createFighter(agentId, side) {
     tourneyAtkBonus: 0,
     tourneyWeakShield: false,
     enteredOnce: false,
+    faintEmitted: false,
     flags: {
       museVmUsed: false,
       pickleResetUsed: false,
-      ghAsyncUsed: false
+      ghAsyncUsed: false,
+      ghTagGiftCount: 0
     },
     telemetry: {
       totalDamageDealt: 0,
@@ -77,7 +79,8 @@ export function createBattleState(playerAgentId, enemyAgentId, opts = {}) {
     isAlternating2P: !!opts.isAlternating2P,
     teams: { player: [p], enemy: [e] },
     activeIdx: { player: 0, enemy: 0 },
-    fighters: { player: p, enemy: e }
+    fighters: { player: p, enemy: e },
+    sidePendingHits: { player: [], enemy: [] }
   };
 }
 
@@ -93,7 +96,8 @@ export function createTeamBattleState(playerIds, enemyIds, opts = {}) {
     isAlternating2P: false,
     teams: { player: pTeam, enemy: eTeam },
     activeIdx: { player: 0, enemy: 0 },
-    fighters: { player: pTeam[0], enemy: eTeam[0] }
+    fighters: { player: pTeam[0], enemy: eTeam[0] },
+    sidePendingHits: { player: [], enemy: [] }
   };
 }
 
@@ -123,12 +127,13 @@ export function switchFighter(state, side, newIdx) {
   outgoing.guarding = false;
   outgoing.usedGuardLastTurn = false;
 
-  // GitHub Copilot 3vs3 tag-out gift passive!
+  // GitHub Copilot 3vs3 tag-out gift passive (capped at 2 uses per battle)!
   let giftNote = '';
-  if (outgoing.hp > 0 && outgoing.agent.passive.id === 'gh_actions_async') {
+  if (outgoing.hp > 0 && outgoing.agent.passive.id === 'gh_actions_async' && (outgoing.flags.ghTagGiftCount || 0) < 2) {
+    outgoing.flags.ghTagGiftCount = (outgoing.flags.ghTagGiftCount || 0) + 1;
     incoming.tk = Math.min(incoming.maxTk, incoming.tk + 20);
     incoming.approval = true;
-    giftNote = ` (⚙️ GitHub Actions로 +20 TK & 🛡️ 승인 대기 전달!)`;
+    giftNote = ` (⚙️ GitHub Actions로 +20 TK & 🛡️ 승인 대기 전달! ${outgoing.flags.ghTagGiftCount}/2)`;
   }
 
   state.activeIdx[side] = newIdx;
@@ -231,7 +236,7 @@ export function applyOpeningPassives(state) {
 }
 
 function addMod(fighter, stat, val, turns) {
-  fighter.modTimers.push({ stat, val, turns });
+  fighter.modTimers.push({ stat, val, turns, justApplied: true });
 }
 
 function tryApplyDebuff(state, target, debuffId, chance, events) {
@@ -257,7 +262,9 @@ function tryApplyDebuff(state, target, debuffId, chance, events) {
 
   let dur = STATUSES[debuffId].duration;
   if (target.agent.passive.id === 'private_cloud') dur = Math.max(1, dur - 1);
-  target.debuff = { id: debuffId, turns: dur };
+  // OVERLOAD ticks immediately at end-of-turn (so dur=2 gives exact 2 ticks);
+  // action/stat debuffs (BLOCKED, RATE_LIMIT, HALLUCINATION) skip same-turn decrement via justApplied.
+  target.debuff = { id: debuffId, turns: dur, justApplied: debuffId !== 'OVERLOAD' };
   events.push({
     type: 'STATUS_APPLIED',
     side: target.side,
@@ -273,12 +280,15 @@ function checkThresholdPassives(fighter, events) {
     fighter.flags.pickleResetUsed = true;
     const gained = fighter.maxTk - fighter.tk;
     fighter.tk = fighter.maxTk;
+    const heal = Math.round(fighter.maxHp * 0.08);
+    const actualHeal = Math.min(heal, fighter.maxHp - fighter.hp);
+    fighter.hp += actualHeal;
     events.push({
       type: 'PASSIVE_TRIGGER',
       side: fighter.side,
       name: fighter.agent.passive.name,
       tkDelta: gained,
-      message: `⏰ ${fighter.agent.name}의 [새벽 4시 초기화] 발동! 토큰 100% 완전 충전!`
+      message: `⏰ ${fighter.agent.name}의 [새벽 4시 초기화] 발동! 토큰 100% 충전${actualHeal > 0 ? ` + HP +${actualHeal} 복구` : ''}!`
     });
   }
   if (fighter.agent.passive.id === 'gh_actions_async' && !fighter.flags.ghAsyncUsed && fighter.hp / fighter.maxHp <= 0.50) {
@@ -299,6 +309,8 @@ function checkThresholdPassives(fighter, events) {
 function checkFaintOrWin(state, fallenSide, events) {
   const oppSide = fallenSide === 'player' ? 'enemy' : 'player';
   const fallen = state.fighters[fallenSide];
+  if (fallen.faintEmitted) return;
+  fallen.faintEmitted = true;
   const aliveBench = getAliveBench(state, fallenSide);
 
   if (state.isTeam3v3 && aliveBench.length > 0) {
@@ -435,9 +447,19 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   actor.usedGuardLastTurn = false;
 
   let action = rawAction;
-  const cost = getEffectiveSkillCost(actor, rawAction);
+  let cost = getEffectiveSkillCost(actor, rawAction);
+  if (actor.debuff?.id === 'BLOCKED' && cost >= 30) {
+    events.push({
+      type: 'INFO',
+      side,
+      message: `🔒 ${josa(actor.agent.name, '은/는')} 접근 차단으로 【${rawAction.name}】 시전이 봉인되어 기본기로 전환했다!`
+    });
+    action = actor.agent.skills[0];
+    cost = getEffectiveSkillCost(actor, action);
+  }
   if (actor.tk < cost) {
     action = actor.agent.skills[0];
+    cost = 0;
   } else {
     actor.tk -= cost;
     actor.telemetry.tkSpent += cost;
@@ -450,13 +472,14 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   let copiedNote = '';
   if (action.kind === 'copy') {
     if (target.lastAttackSkill) {
+      const cleanName = target.lastAttackSkill.name.replace(/^\[복제\]\s*/, '');
       action = {
         ...target.lastAttackSkill,
-        id: 'copied_' + target.lastAttackSkill.id,
-        name: `[복제] ${target.lastAttackSkill.name}`,
+        id: 'copied_' + target.lastAttackSkill.id.replace(/^copied_/, ''),
+        name: `[복제] ${cleanName}`,
         cost: 0
       };
-      copiedNote = ` (상대의 ${target.lastAttackSkill.name} 복제!)`;
+      copiedNote = ` (상대의 ${cleanName} 복제!)`;
     } else {
       action = { ...action, kind: 'attack', power: 65 };
     }
@@ -506,14 +529,21 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
     }
     if (fx.nextBoost) actor.nextBoost = Math.max(actor.nextBoost, fx.nextBoost);
     if (fx.nextFree) actor.nextFree = true;
-    if (fx.selfCritBuff) actor.critBuff = { ...fx.selfCritBuff };
+    if (fx.selfCritBuff) actor.critBuff = { ...fx.selfCritBuff, justApplied: true };
     if (fx.dispelEnemy) {
       target.modTimers = target.modTimers.filter(m => m.val < 0);
       target.approval = false;
       events.push({ type: 'INFO', side: oppSide, message: `${target.agent.name}의 모든 버프와 방어막이 해제되었다!` });
     }
     if (fx.delayedHit) {
-      target.pendingHits.push({ ...fx.delayedHit, sourceSide: side });
+      if (!state.sidePendingHits) state.sidePendingHits = { player: [], enemy: [] };
+      state.sidePendingHits[oppSide].push({
+        ...fx.delayedHit,
+        sourceSide: side,
+        sourceAtk: getStat(actor, 'atk'),
+        sourceStab: fx.delayedHit.type === actor.agent.type ? 1.15 : 1.0,
+        justApplied: true
+      });
       events.push({ type: 'INFO', side, message: `${fx.delayedHit.delay}턴 후 [${fx.delayedHit.name}]이 예약되었다!` });
     }
     events.push({
@@ -535,7 +565,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   let hitChance = 1.0;
   if (!sureHit) {
     if (actor.debuff?.id === 'HALLUCINATION') hitChance -= 0.25;
-    if (target.agent.passive.id === 'cursor_worktree' && state.turn <= 2) hitChance -= 0.22;
+    if (target.agent.passive.id === 'cursor_worktree' && state.turn <= 2) hitChance -= 0.20;
   }
   if (!sureHit && state.rng() > hitChance) {
     if (actor.debuff?.id === 'HALLUCINATION') {
@@ -560,9 +590,12 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   }
 
   if (fx.dispelEnemy) {
+    const hadPosBuff = target.modTimers.some(m => m.val > 0) || target.critBuff.turns > 0;
+    const hadApproval = target.approval;
     target.modTimers = target.modTimers.filter(m => m.val < 0);
-    if (target.approval) {
-      target.approval = false;
+    target.critBuff = { val: 0, turns: 0 };
+    target.approval = false;
+    if (hadPosBuff || hadApproval) {
       events.push({ type: 'INFO', side: oppSide, message: `${target.agent.name}의 버프와 방어막이 팩트체크로 제거되었다!` });
     }
   }
@@ -580,7 +613,9 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   }
   if (fx.bonusIfDebuffed && target.debuff) basePower *= fx.bonusIfDebuffed;
   if (fx.bonusIfHighHp && target.hp / target.maxHp >= 0.5) basePower *= fx.bonusIfHighHp;
-  if (fx.bonusIfSelfBuffed && actor.modTimers.some(m => m.val > 0)) basePower *= fx.bonusIfSelfBuffed;
+  const actorHasBuff = actor.modTimers.some(m => m.val > 0) || actor.critBuff.turns > 0 || actor.approval || actor.regen.turns > 0;
+  const targetHasBuff = target.modTimers.some(m => m.val > 0) || target.critBuff.turns > 0 || target.approval;
+  if (fx.bonusIfSelfBuffed && actorHasBuff) basePower *= fx.bonusIfSelfBuffed;
   if (fx.executeThreshold && target.hp / target.maxHp <= fx.executeThreshold) basePower *= fx.executeBonus;
   if (fx.fasterBonus && getStat(actor, 'spd') > getStat(target, 'spd')) basePower *= fx.fasterBonus;
   if (fx.shieldBreaker && target.approval) {
@@ -590,19 +625,19 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
 
   if (actor.agent.passive.id === 'moa_fusion') basePower *= 1.12;
   if (actor.agent.passive.id === 'wide_research' && (hits > 1 || actor.nextBoost > 1.0)) basePower *= 1.15;
-  if (actor.agent.passive.id === 'citation_shield' && !target.modTimers.some(m => m.val > 0)) basePower *= 1.08;
+  if (actor.agent.passive.id === 'citation_shield' && !targetHasBuff) basePower *= 1.09;
 
   basePower *= actor.nextBoost;
   actor.nextBoost = 1.0;
 
   let atkStat = fx.useDefAsAtk ? getStat(actor, 'def') : getStat(actor, 'atk');
   if (state.turn % 2 === 1 && actor.agent.passive.id === 'morning_brief') {
-    atkStat = Math.round(atkStat * 1.14);
+    atkStat = Math.round(atkStat * 1.10);
   }
 
-  let defStat = fx.ignoreDefBuff ? target.baseDef : getStat(target, 'def');
+  let defStat = fx.ignoreDefBuff ? Math.min(target.baseDef, getStat(target, 'def')) : getStat(target, 'def');
   if (actor.agent.passive.id === 'arch_insight') {
-    defStat = Math.max(10, Math.round(defStat * 0.85));
+    defStat = Math.max(10, Math.round(defStat * 0.89));
   }
 
   let critChance = 0.08 + (fx.bonusCrit || 0) + (actor.critBuff.turns > 0 ? actor.critBuff.val : 0);
@@ -681,7 +716,16 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
     const k = Object.keys(fx.selfStat).find(x => x !== 'turns');
     addMod(actor, k, fx.selfStat[k], fx.selfStat.turns);
   }
-  if (fx.delayedHit) target.pendingHits.push({ ...fx.delayedHit, sourceSide: side });
+  if (fx.delayedHit) {
+    if (!state.sidePendingHits) state.sidePendingHits = { player: [], enemy: [] };
+    state.sidePendingHits[oppSide].push({
+      ...fx.delayedHit,
+      sourceSide: side,
+      sourceAtk: getStat(actor, 'atk'),
+      sourceStab: fx.delayedHit.type === actor.agent.type ? 1.15 : 1.0,
+      justApplied: true
+    });
+  }
 
   if (target.hp > 0) {
     if (fx.status) tryApplyDebuff(state, target, fx.status.id, fx.status.chance, events);
@@ -695,16 +739,18 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
       events.push({ type: 'TK_DRAIN', side: oppSide, amount: drained, message: `${target.agent.name}의 토큰 -${drained} TK 소멸!` });
     }
     if (target.agent.passive.id === 'call_summary_drain') {
-      const stolen = Math.min(5, actor.tk);
-      actor.tk -= stolen;
-      target.tk = Math.min(target.maxTk, target.tk + 5);
-      events.push({ type: 'PASSIVE_TRIGGER', side: oppSide, name: target.agent.passive.name, tkDelta: 5, message: `📞 ${target.agent.name}의 [통화 녹음]으로 +5 TK 흡수!` });
+      const stolen = Math.min(6, actor.tk);
+      if (stolen > 0) {
+        actor.tk -= stolen;
+        target.tk = Math.min(target.maxTk, target.tk + stolen);
+        events.push({ type: 'PASSIVE_TRIGGER', side: oppSide, name: target.agent.passive.name, tkDelta: stolen, message: `📞 ${target.agent.name}의 [통화 녹음]으로 +${stolen} TK 흡수!` });
+      }
     }
     checkThresholdPassives(target, events);
   }
 
   if (target.hp > 0 && actor.agent.passive.id === 'multibot_relay' && actor.attackCount % 2 === 0) {
-    const bonusDmg = Math.max(4, Math.round(25 * (atkStat / defStat) * 0.36 * typeMult));
+    const bonusDmg = Math.max(4, Math.round(21 * (atkStat / defStat) * 0.36 * typeMult));
     target.hp = Math.max(0, target.hp - bonusDmg);
     actor.telemetry.totalDamageDealt += bonusDmg;
     events.push({
@@ -735,45 +781,75 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
 
   if (target.hp <= 0) {
     checkFaintOrWin(state, oppSide, events);
-  } else if (actor.hp <= 0) {
+  }
+  if (!state.winner && actor.hp <= 0) {
     checkFaintOrWin(state, side, events);
   }
 
   return events;
 }
 
-export function resolveTurnEnd(state, { preserveGuards = false } = {}) {
+export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSide = null } = {}) {
   const events = [];
   if (state.winner) return events;
+  if (!state.sidePendingHits) state.sidePendingHits = { player: [], enemy: [] };
 
   for (const side of ['player', 'enemy']) {
     const f = state.fighters[side];
-    if (!preserveGuards) f.guarding = false;
+    const wasGuarding = f.guarding;
 
     const stillPending = [];
-    for (const ph of f.pendingHits) {
+    for (const ph of state.sidePendingHits[side]) {
+      if (ph.justApplied) {
+        ph.justApplied = false;
+        stillPending.push(ph);
+        continue;
+      }
       ph.delay -= 1;
-      if (ph.delay <= 0 && f.hp > 0) {
-        const src = state.fighters[ph.sourceSide];
-        const mult = getTypeMultiplier(ph.type, f.agent.type, state.isTeam3v3);
-        const dmg = Math.max(5, Math.round(ph.power * (getStat(src, 'atk') / getStat(f, 'def')) * 0.36 * mult));
-        f.hp = Math.max(0, f.hp - dmg);
-        src.telemetry.totalDamageDealt += dmg;
-        events.push({
-          type: 'DELAYED_DAMAGE',
-          side,
-          attacker: ph.sourceSide,
-          damage: dmg,
-          vfx: 'PROJECTILE',
-          vfxType: ph.type,
-          message: `⏱️ 예약된 [${ph.name}] 발동! ${f.agent.name}에게 -${dmg} 피해!`
-        });
-        checkThresholdPassives(f, events);
-      } else if (ph.delay > 0) {
+      if (ph.delay <= 0) {
+        if (f.hp > 0) {
+          const src = state.fighters[ph.sourceSide];
+          let mult = getTypeMultiplier(ph.type, f.agent.type, state.isTeam3v3);
+          if (f.tourneyWeakShield && mult > 1.0) mult = 1.0;
+          const srcAtk = ph.sourceAtk || getStat(src, 'atk');
+          const stab = ph.sourceStab || 1.0;
+          let rawDmg = ph.power * (srcAtk / getStat(f, 'def')) * 0.36 * mult * stab;
+          if (f.agent.passive.id === 'world_model' && f.lastHitType === ph.type) rawDmg *= 0.75;
+          if (f.agent.passive.id === 'self_hosted' && (ph.type === 'CLOUD' || ph.type === 'LIFE')) rawDmg *= 0.85;
+          if (wasGuarding) rawDmg *= 0.60;
+          if (f.approval) {
+            rawDmg *= 0.50;
+            f.approval = false;
+            events.push({ type: 'SHIELD_BREAK', side, message: `🛡️ ${f.agent.name}의 승인 대기 방어막이 예약 피해를 반감했다!` });
+          }
+          const dmg = Math.max(5, Math.round(rawDmg));
+          f.hp = Math.max(0, f.hp - dmg);
+          f.lastHitType = ph.type;
+          if (src) src.telemetry.totalDamageDealt += dmg;
+          events.push({
+            type: 'DELAYED_DAMAGE',
+            side,
+            attacker: ph.sourceSide,
+            damage: dmg,
+            vfx: 'PROJECTILE',
+            vfxType: ph.type,
+            message: `⏱️ 예약된 [${ph.name}] 발동! ${f.agent.name}에게 -${dmg} 피해!`
+          });
+          checkThresholdPassives(f, events);
+        } else {
+          // Target already fainted this turn before replacement; defer 1 turn so it detonates on incoming fighter
+          ph.delay = 1;
+          stillPending.push(ph);
+        }
+      } else {
         stillPending.push(ph);
       }
     }
-    f.pendingHits = stillPending;
+    state.sidePendingHits[side] = stillPending;
+
+    if (!(preserveGuards && (!preserveGuardSide || preserveGuardSide === side))) {
+      f.guarding = false;
+    }
 
     if (f.hp > 0 && f.debuff?.id === 'OVERLOAD') {
       const dot = Math.max(5, Math.round(f.maxHp * 0.10));
@@ -797,7 +873,7 @@ export function resolveTurnEnd(state, { preserveGuards = false } = {}) {
 
     // Active OpenAI Dots Always-On
     if (f.hp > 0 && f.agent.passive.id === 'always_on') {
-      const heal = Math.max(3, Math.round(f.maxHp * 0.04));
+      const heal = Math.max(3, Math.round(f.maxHp * 0.03));
       const actualHp = Math.min(heal, f.maxHp - f.hp);
       f.hp += actualHp;
       f.tk = Math.min(f.maxTk, f.tk + 5);
@@ -810,14 +886,14 @@ export function resolveTurnEnd(state, { preserveGuards = false } = {}) {
         const bf = b.fighter;
         bf.tk = Math.min(bf.maxTk, bf.tk + 8);
         if (bf.agent.passive.id === 'always_on') {
-          bf.hp = Math.min(bf.maxHp, bf.hp + Math.round(bf.maxHp * 0.06));
-          bf.tk = Math.min(bf.maxTk, bf.tk + 6);
+          bf.hp = Math.min(bf.maxHp, bf.hp + Math.round(bf.maxHp * 0.05));
+          bf.tk = Math.min(bf.maxTk, bf.tk + 5);
         }
       }
     }
 
-    if (f.hp > 0 && f.agent.passive.id === 'auto_pipeline' && f.devinAtkBonus < 30) {
-      f.devinAtkBonus = Math.min(30, f.devinAtkBonus + 6);
+    if (f.hp > 0 && f.agent.passive.id === 'auto_pipeline' && f.devinAtkBonus < 25) {
+      f.devinAtkBonus = Math.min(25, f.devinAtkBonus + 5);
     }
 
     const suddenTurn = state.isTeam3v3 ? 28 : 16;
@@ -833,23 +909,51 @@ export function resolveTurnEnd(state, { preserveGuards = false } = {}) {
     }
 
     if (f.debuff) {
-      f.debuff.turns -= 1;
-      if (f.debuff.turns <= 0) f.debuff = null;
+      if (f.debuff.justApplied) {
+        f.debuff.justApplied = false;
+      } else {
+        f.debuff.turns -= 1;
+        if (f.debuff.turns <= 0) f.debuff = null;
+      }
     }
     f.modTimers = f.modTimers
-      .map(m => ({ ...m, turns: m.turns - 1 }))
+      .map(m => (m.justApplied ? { ...m, justApplied: false } : { ...m, turns: m.turns - 1 }))
       .filter(m => m.turns > 0);
-    if (f.critBuff.turns > 0) f.critBuff.turns -= 1;
+    if (f.critBuff.turns > 0) {
+      if (f.critBuff.justApplied) {
+        f.critBuff.justApplied = false;
+      } else {
+        f.critBuff.turns -= 1;
+      }
+    }
 
     if (f.hp > 0) {
       f.tk = Math.min(f.maxTk, f.tk + 15);
     }
   }
 
-  const pDead = state.fighters.player.hp <= 0;
-  const eDead = state.fighters.enemy.hp <= 0;
-  if (pDead) checkFaintOrWin(state, 'player', events);
-  if (!state.winner && eDead) checkFaintOrWin(state, 'enemy', events);
+  const pDead = state.fighters.player.hp <= 0 && !state.fighters.player.faintEmitted;
+  const eDead = state.fighters.enemy.hp <= 0 && !state.fighters.enemy.faintEmitted;
+  if (pDead && eDead) {
+    const pBench = state.isTeam3v3 ? getAliveBench(state, 'player').length : 0;
+    const eBench = state.isTeam3v3 ? getAliveBench(state, 'enemy').length : 0;
+    if (pBench > 0 && eBench > 0) {
+      checkFaintOrWin(state, 'player', events);
+      checkFaintOrWin(state, 'enemy', events);
+    } else if (pBench > 0) {
+      checkFaintOrWin(state, 'enemy', events);
+    } else if (eBench > 0) {
+      checkFaintOrWin(state, 'player', events);
+    } else {
+      const pSpd = getStat(state.fighters.player, 'spd');
+      const eSpd = getStat(state.fighters.enemy, 'spd');
+      const loser = pSpd > eSpd ? 'enemy' : eSpd > pSpd ? 'player' : (state.rng() < 0.5 ? 'enemy' : 'player');
+      checkFaintOrWin(state, loser, events);
+    }
+  } else {
+    if (pDead) checkFaintOrWin(state, 'player', events);
+    if (!state.winner && eDead) checkFaintOrWin(state, 'enemy', events);
+  }
 
   if (!state.winner) {
     state.turn += 1;

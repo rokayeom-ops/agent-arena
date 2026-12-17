@@ -92,18 +92,26 @@ export function chooseAiAction(state, side = 'enemy', difficulty = 'normal') {
       }
     } else if (action.kind === 'support') {
       const fx = action.effects || {};
-      score = 15;
+      const oppSide = side === 'player' ? 'enemy' : 'player';
+      const alreadyPending = (state.sidePendingHits?.[oppSide]?.length || 0) > 0;
+      score = 12;
+      if (actor.nextBoost > 1.0) score -= 28; // Don't waste charged nextBoost on another support!
       if (fx.selfHealPct) {
         const hpRatio = actor.hp / actor.maxHp;
-        score += hpRatio < 0.45 ? 58 : hpRatio < 0.65 ? 24 : -15;
+        score += hpRatio < 0.45 ? 58 : hpRatio < 0.65 ? 20 : -22;
       }
       if (fx.cleanse && actor.debuff) score += 26;
-      if (fx.selfApproval && !actor.approval) score += (target.tk >= 50 ? 45 : 22);
+      if (fx.selfApproval) {
+        score += !actor.approval ? (target.tk >= 50 ? 42 : 20) : -24;
+      }
       if ((fx.selfStat || fx.nextBoost) && actor.hp / actor.maxHp > 0.45 && state.turn <= 4) {
-        score += difficulty === 'hard' ? 36 : 24;
+        const alreadyBuffed = actor.modTimers.some(m => m.val > 0);
+        score += alreadyBuffed ? -10 : (difficulty === 'hard' ? 32 : 20);
       }
       if (fx.dispelEnemy && (target.approval || target.modTimers.some(m => m.val > 0))) score += 38;
-      if (fx.delayedHit && target.hp / target.maxHp > 0.35) score += 32;
+      if (fx.delayedHit) {
+        score += (!alreadyPending && target.hp / target.maxHp > 0.35) ? 28 : -32;
+      }
     } else if (action.kind === 'guard') {
       score = 8;
       if (actor.tk < 30 && actor.hp / actor.maxHp > 0.30) score += 26;

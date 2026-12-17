@@ -1,11 +1,21 @@
 import * as THREE from '../../vendor/three.module.js';
 import { TYPES } from '../data/types.js';
-import { neonMat, glassMat } from './materials.js';
+import { neonMat, glassMat, disposeObject3D } from './materials.js';
 
 export class VfxSystem {
   constructor(scene) {
     this.scene = scene;
     this.activeEffects = [];
+    this.scheduledBursts = [];
+  }
+
+  clear() {
+    for (const fx of this.activeEffects) {
+      this.scene.remove(fx.group);
+      disposeObject3D(fx.group);
+    }
+    this.activeEffects = [];
+    this.scheduledBursts = [];
   }
 
   _addEffect(group, duration, onUpdate) {
@@ -127,12 +137,14 @@ export class VfxSystem {
 
     if (archetype === 'MULTI_STRIKE') {
       const dur = 0.62 * durScale;
+      const basePos = targetPos.clone();
       for (let i = 0; i < 3; i++) {
-        setTimeout(() => {
-          const offset = new THREE.Vector3((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.4);
-          const p = targetPos.clone().add(offset);
-          this._spawnBurst(p, i % 2 === 0 ? coreCol : glowCol, 12, 4.4, 0.08, 0.35 * durScale);
-        }, i * 130 * durScale);
+        this.scheduledBursts.push({
+          delay: i * 0.13 * durScale,
+          pos: basePos,
+          color: i % 2 === 0 ? coreCol : glowCol,
+          dur: 0.35 * durScale
+        });
       }
       return dur;
     }
@@ -279,6 +291,20 @@ export class VfxSystem {
   }
 
   update(dt) {
+    for (let i = this.scheduledBursts.length - 1; i >= 0; i--) {
+      const sb = this.scheduledBursts[i];
+      sb.delay -= dt;
+      if (sb.delay <= 0) {
+        const offset = new THREE.Vector3(
+          (Math.random() - 0.5) * 0.6,
+          (Math.random() - 0.5) * 0.5,
+          (Math.random() - 0.5) * 0.4
+        );
+        this._spawnBurst(sb.pos.clone().add(offset), sb.color, 12, 4.4, 0.08, sb.dur);
+        this.scheduledBursts.splice(i, 1);
+      }
+    }
+
     for (let i = this.activeEffects.length - 1; i >= 0; i--) {
       const fx = this.activeEffects[i];
       fx.elapsed += dt;
@@ -286,6 +312,7 @@ export class VfxSystem {
       fx.onUpdate(p, dt);
       if (fx.elapsed >= fx.duration) {
         this.scene.remove(fx.group);
+        disposeObject3D(fx.group);
         this.activeEffects.splice(i, 1);
       }
     }

@@ -59,15 +59,18 @@ export async function downloadShareCard({ modeLabel, headline, subline, winnerAg
   ctx.lineWidth = isTourneyChampion ? 6 : 4;
   ctx.strokeRect(24, 24, W - 48, H - 48);
 
-  // Mode badge
+  // Mode badge (dynamic width measured from text so long mode labels never overflow)
+  const badgeText = `AGENT ARENA · ${modeLabel}`;
+  ctx.font = 'bold 20px sans-serif';
+  const badgeW = Math.min(W - 140, Math.max(320, Math.ceil(ctx.measureText(badgeText).width) + 40));
   ctx.fillStyle = isTourneyChampion ? 'rgba(250, 204, 21, 0.2)' : 'rgba(0, 240, 255, 0.16)';
-  ctx.fillRect(60, 52, 380, 42);
+  ctx.fillRect(60, 52, badgeW, 42);
   ctx.strokeStyle = isTourneyChampion ? '#facc15' : '#00f0ff';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(60, 52, 380, 42);
+  ctx.strokeRect(60, 52, badgeW, 42);
   ctx.fillStyle = isTourneyChampion ? '#fef08a' : '#a5f3fc';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText(`AGENT ARENA · ${modeLabel}`, 78, 80);
+  ctx.textAlign = 'left';
+  ctx.fillText(badgeText, 80, 80);
 
   // Optional 3vs3 team roster line on top-right
   if (Array.isArray(teamAgents) && teamAgents.length > 0) {
@@ -151,10 +154,36 @@ export async function downloadShareCard({ modeLabel, headline, subline, winnerAg
   ctx.textAlign = 'right';
   ctx.fillText('https://agent-arena-yeom6.vercel.app', W - 46, H - 36);
 
-  const link = document.createElement('a');
-  link.download = `agent-arena-result-${Date.now()}.png`;
-  link.href = c.toDataURL('image/png');
-  link.click();
+  const filename = `agent-arena-result-${Date.now()}.png`;
+  try {
+    if (typeof c.toBlob === 'function') {
+      await new Promise((resolve) => {
+        c.toBlob((blob) => {
+          if (blob) {
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.download = filename;
+            link.href = url;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+          } else {
+            const link = document.createElement('a');
+            link.download = filename;
+            link.href = c.toDataURL('image/png');
+            link.click();
+          }
+          resolve();
+        }, 'image/png');
+      });
+    } else {
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = c.toDataURL('image/png');
+      link.click();
+    }
+  } catch (err) {
+    console.warn('Share card download failed:', err);
+  }
 }
 
 export async function copyResultText({ modeLabel, headline, subline, stats }) {

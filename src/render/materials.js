@@ -3,6 +3,37 @@ import * as THREE from '../../vendor/three.module.js';
 let cachedPlushBump = null;
 let cachedSwirlTex = null;
 let cachedRainbowTex = null;
+const cachedTextTextures = new Map();
+
+export function disposeObject3D(root) {
+  if (!root) return;
+  const texKeys = ['map', 'bumpMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'aoMap', 'envMap'];
+  const disposedGeo = new Set();
+  const disposedMat = new Set();
+  const disposedTex = new Set();
+
+  root.traverse((obj) => {
+    if (obj.geometry && !disposedGeo.has(obj.geometry)) {
+      disposedGeo.add(obj.geometry);
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m || disposedMat.has(m)) continue;
+        disposedMat.add(m);
+        for (const k of texKeys) {
+          const t = m[k];
+          if (t && !t.userData?.shared && !disposedTex.has(t) && typeof t.dispose === 'function') {
+            disposedTex.add(t);
+            t.dispose();
+          }
+        }
+        if (typeof m.dispose === 'function') m.dispose();
+      }
+    }
+  });
+}
 
 export function getPlushBumpMap() {
   if (cachedPlushBump) return cachedPlushBump;
@@ -23,6 +54,7 @@ export function getPlushBumpMap() {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 4);
+  tex.userData = { shared: true };
   cachedPlushBump = tex;
   return tex;
 }
@@ -50,6 +82,7 @@ export function getSwirlTexture() {
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData = { shared: true };
   cachedSwirlTex = tex;
   return tex;
 }
@@ -71,11 +104,14 @@ export function getRainbowEdgeTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData = { shared: true };
   cachedRainbowTex = tex;
   return tex;
 }
 
 export function makeTextCanvasTexture(text, bg, fg, subText = '') {
+  const key = `${text}|${bg}|${fg}|${subText}`;
+  if (cachedTextTextures.has(key)) return cachedTextTextures.get(key);
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 160;
@@ -94,6 +130,8 @@ export function makeTextCanvasTexture(text, bg, fg, subText = '') {
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData = { shared: true };
+  cachedTextTextures.set(key, tex);
   return tex;
 }
 

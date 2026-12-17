@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { createAgentUnit } from './unitFactory.js';
 import { VfxSystem } from './vfxSystem.js';
+import { disposeObject3D } from './materials.js';
 
 function createCyberSkyTexture() {
   const c = document.createElement('canvas');
@@ -183,11 +184,52 @@ export class Arena3D {
 
     this.clock = new THREE.Clock();
     this.elapsed = 0;
+    this.unitLoadSeq = 0;
+    this.rafId = null;
+    this.isPaused = false;
+    this.contextLost = false;
 
     this._buildStage();
     this._setupResize();
     this._setupPreviewDrag();
-    this._animate();
+    this._setupLifecycleHandlers();
+    this._startLoop();
+  }
+
+  _setupLifecycleHandlers() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.isPaused = true;
+        if (this.rafId !== null) {
+          cancelAnimationFrame(this.rafId);
+          this.rafId = null;
+        }
+      } else {
+        this.isPaused = false;
+        this.clock.getDelta();
+        this._startLoop();
+      }
+    });
+
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    });
+
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      this.clock.getDelta();
+      this._startLoop();
+    });
+  }
+
+  _startLoop() {
+    if (this.rafId !== null || this.isPaused || this.contextLost) return;
+    this.rafId = requestAnimationFrame(() => this._animate());
   }
 
   _buildStage() {
@@ -500,19 +542,27 @@ export class Arena3D {
     for (const side of ['player', 'enemy']) {
       if (this.units[side]) {
         this.scene.remove(this.units[side].root);
+        disposeObject3D(this.units[side].root);
         this.units[side] = null;
       }
     }
     if (this.previewUnit) {
       this.scene.remove(this.previewUnit.root);
+      disposeObject3D(this.previewUnit.root);
       this.previewUnit = null;
     }
   }
 
   async showPreviewUnit(agent) {
+    const seq = ++this.unitLoadSeq;
     this.mode = 'preview';
+    this.vfx.clear();
     this.clearUnits();
     const u = await createAgentUnit(agent);
+    if (seq !== this.unitLoadSeq || this.mode !== 'preview') {
+      disposeObject3D(u.root);
+      return null;
+    }
     u.root.position.set(0, 0, 0);
     this.scene.add(u.root);
     this.previewUnit = u;
@@ -523,12 +573,19 @@ export class Arena3D {
   }
 
   async loadBattleUnits(playerAgent, enemyAgent) {
+    const seq = ++this.unitLoadSeq;
     this.mode = 'battle';
+    this.vfx.clear();
     this.clearUnits();
     const [pu, eu] = await Promise.all([
       createAgentUnit(playerAgent),
       createAgentUnit(enemyAgent)
     ]);
+    if (seq !== this.unitLoadSeq || this.mode !== 'battle') {
+      disposeObject3D(pu.root);
+      disposeObject3D(eu.root);
+      return false;
+    }
 
     pu.root.position.copy(this.positions.player);
     pu.root.lookAt(this.positions.enemy.x, 0, this.positions.enemy.z);
@@ -540,13 +597,20 @@ export class Arena3D {
     this.units.enemy = eu;
     this.setCameraPreset('IDLE_BATTLE');
     this.dimTarget = 1.0;
+    return true;
   }
 
   async swapBattleUnit(side, agent) {
+    const seq = this.unitLoadSeq;
+    const u = await createAgentUnit(agent);
+    if (seq !== this.unitLoadSeq || this.mode !== 'battle') {
+      disposeObject3D(u.root);
+      return null;
+    }
     if (this.units[side]) {
       this.scene.remove(this.units[side].root);
+      disposeObject3D(this.units[side].root);
     }
-    const u = await createAgentUnit(agent);
     const pos = this.positions[side];
     const opp = this.positions[side === 'player' ? 'enemy' : 'player'];
     u.root.position.copy(pos);
@@ -567,12 +631,17 @@ export class Arena3D {
     this.lastPreset = preset;
     this.lastPresetSide = side;
     const mob = this.isPortrait;
+    const shortLand = !mob && window.innerHeight <= 520;
 
     if (preset === 'IDLE_BATTLE') {
       if (mob) {
         this.camPosTarget.set(-7.1, 5.5, 11.6);
         this.camLookTarget.set(0.0, 0.2, -0.15);
         this.camFovTarget = 56;
+      } else if (shortLand) {
+        this.camPosTarget.set(-7.4, 4.1, 8.6);
+        this.camLookTarget.set(0.2, 0.55, -0.3);
+        this.camFovTarget = 46;
       } else {
         this.camPosTarget.set(-6.5, 3.8, 7.4);
         this.camLookTarget.set(0.2, 0.45, -0.3);
@@ -585,6 +654,10 @@ export class Arena3D {
         this.camPosTarget.set(7.1, 5.5, -11.6);
         this.camLookTarget.set(0.0, 0.2, 0.15);
         this.camFovTarget = 56;
+      } else if (shortLand) {
+        this.camPosTarget.set(7.4, 4.1, -8.6);
+        this.camLookTarget.set(-0.2, 0.55, 0.3);
+        this.camFovTarget = 46;
       } else {
         this.camPosTarget.set(6.5, 3.8, -7.4);
         this.camLookTarget.set(-0.2, 0.45, 0.3);
@@ -595,26 +668,36 @@ export class Arena3D {
     } else if (preset === 'CAST_ZOOM') {
       const p = this.positions[side];
       const sign = side === 'player' ? 1 : -1;
-      const dist = mob ? 1.35 : 1.0;
-      this.camPosTarget.set(p.x - sign * 2.2 * dist, 2.0 + (mob ? 0.4 : 0), p.z + sign * 3.1 * dist);
+      const dist = mob ? 1.48 : shortLand ? 1.18 : 1.0;
+      this.camPosTarget.set(p.x - sign * 2.2 * dist, 2.0 + (mob ? 0.45 : 0), p.z + sign * 3.1 * dist);
       this.camLookTarget.set(p.x, 0.9, p.z);
-      this.camFovTarget = mob ? 48 : 38;
+      this.camFovTarget = mob ? 50 : shortLand ? 42 : 38;
     } else if (preset === 'IMPACT_CAM') {
       const p = this.positions[side];
-      const dist = mob ? 1.35 : 1.0;
-      this.camPosTarget.set(p.x - 2.6 * dist, 2.2 + (mob ? 0.4 : 0), p.z + 3.4 * dist);
+      const sign = side === 'enemy' ? 1 : -1;
+      const dist = mob ? 1.48 : shortLand ? 1.18 : 1.0;
+      this.camPosTarget.set(p.x - sign * 2.5 * dist, 2.2 + (mob ? 0.45 : 0), p.z + sign * 3.3 * dist);
       this.camLookTarget.set(p.x, 0.85, p.z);
-      this.camFovTarget = mob ? 50 : 42;
+      this.camFovTarget = mob ? 52 : shortLand ? 44 : 42;
     } else if (preset === 'ULT_SWEEP') {
-      this.camPosTarget.set(0.4, mob ? 3.2 : 2.6, mob ? 9.8 : 7.2);
+      this.camPosTarget.set(0.4, mob ? 3.4 : 2.6, mob ? 10.4 : shortLand ? 8.2 : 7.2);
       this.camLookTarget.set(0, 0.95, 0);
-      this.camFovTarget = mob ? 48 : 37;
+      this.camFovTarget = mob ? 50 : 37;
       this.dimTarget = 0.42;
       this.ultPulse = 1.0;
     } else if (preset === 'VICTORY') {
+      // Position camera IN FRONT of the winner (along its facing vector toward opponent) so we see its face!
       const p = this.positions[side];
-      this.camPosTarget.set(p.x, 2.0, p.z + (mob ? 4.8 : 3.6));
-      this.camLookTarget.set(p.x, 0.85, p.z);
+      const opp = this.positions[side === 'player' ? 'enemy' : 'player'];
+      const fwd = new THREE.Vector3().subVectors(opp, p).setY(0).normalize();
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const dist = mob ? 4.9 : shortLand ? 4.2 : 3.6;
+      this.camPosTarget.set(
+        p.x + fwd.x * dist + right.x * 0.75,
+        mob ? 2.1 : 1.85,
+        p.z + fwd.z * dist + right.z * 0.75
+      );
+      this.camLookTarget.set(p.x, 0.88, p.z);
       this.camFovTarget = mob ? 48 : 40;
       this.dimTarget = 1.0;
       this.ultPulse = 0;
@@ -646,6 +729,13 @@ export class Arena3D {
     const pos = this.getSocketWorldPos(side, socketName);
     pos.project(this.camera);
     const rect = this.canvas.getBoundingClientRect();
+    // Guard against points behind camera frustum (pos.z > 1) inverting screen coordinates
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.z > 1) {
+      return {
+        x: side === 'player' ? rect.width * 0.30 : rect.width * 0.70,
+        y: rect.height * 0.42
+      };
+    }
     return {
       x: (pos.x * 0.5 + 0.5) * rect.width,
       y: (-pos.y * 0.5 + 0.5) * rect.height
@@ -653,7 +743,9 @@ export class Arena3D {
   }
 
   _animate() {
-    requestAnimationFrame(() => this._animate());
+    this.rafId = null;
+    if (this.isPaused || this.contextLost) return;
+    this.rafId = requestAnimationFrame(() => this._animate());
     const rawDt = Math.min(0.05, this.clock.getDelta());
 
     if (this.hitstopTimer > 0) {

@@ -34,11 +34,13 @@ const SFX_FILES = {
 class GameAudioEngine {
   constructor() {
     this.ctx = null;
+    this.masterLimiter = null;
     this.bgmBus = null;
+    this.bgmDuckGain = null;
     this.sfxBus = null;
     this.muted = false;
-    this.bgmVol = Number(localStorage.getItem('aa_bgm_vol') ?? 0.48);
-    this.sfxVol = Number(localStorage.getItem('aa_sfx_vol') ?? 0.80);
+    this.bgmVol = this._readStoredVol('aa_bgm_vol', 0.48);
+    this.sfxVol = this._readStoredVol('aa_sfx_vol', 0.80);
 
     this.buffers = new Map();
     this.loadingPromises = new Map();
@@ -47,10 +49,37 @@ class GameAudioEngine {
     this.currentBgmNode = null;
     this.currentBgmGain = null;
     this.desiredBgmKey = 'lobby';
+    this.bgmSeq = 0;
+    this.pinchLocked = false;
     this.unlocked = false;
     this.lastHoverAt = 0;
 
     this._installUnlockHook();
+    this._installVisibilityHook();
+  }
+
+  _readStoredVol(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) return fallback;
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  _installVisibilityHook() {
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) {
+        if (this.ctx.state === 'running') {
+          this.ctx.suspend().catch(() => {});
+        }
+      } else if (!this.muted && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
+        this.ctx.resume().catch(() => {});
+      }
+    });
   }
 
   _installUnlockHook() {
@@ -79,17 +108,40 @@ class GameAudioEngine {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       this.ctx = new AC();
+      this.masterLimiter = this.ctx.createDynamicsCompressor();
+      this.masterLimiter.threshold.value = -6;
+      this.masterLimiter.knee.value = 12;
+      this.masterLimiter.ratio.value = 8;
+      this.masterLimiter.attack.value = 0.003;
+      this.masterLimiter.release.value = 0.15;
+      this.masterLimiter.connect(this.ctx.destination);
+
       this.bgmBus = this.ctx.createGain();
+      this.bgmDuckGain = this.ctx.createGain();
       this.sfxBus = this.ctx.createGain();
       this.bgmBus.gain.value = this.muted ? 0 : this.bgmVol;
+      this.bgmDuckGain.gain.value = 1.0;
       this.sfxBus.gain.value = this.muted ? 0 : this.sfxVol;
-      this.bgmBus.connect(this.ctx.destination);
-      this.sfxBus.connect(this.ctx.destination);
+      this.bgmBus.connect(this.bgmDuckGain);
+      this.bgmDuckGain.connect(this.masterLimiter);
+      this.sfxBus.connect(this.masterLimiter);
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  duckBgm(targetGain = 0.45, holdSec = 0.45, releaseSec = 0.35) {
+    if (!this.ctx || !this.bgmDuckGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    try {
+      this.bgmDuckGain.gain.cancelScheduledValues(now);
+      this.bgmDuckGain.gain.setValueAtTime(this.bgmDuckGain.gain.value, now);
+      this.bgmDuckGain.gain.linearRampToValueAtTime(targetGain, now + 0.04);
+      this.bgmDuckGain.gain.setValueAtTime(targetGain, now + 0.04 + holdSec);
+      this.bgmDuckGain.gain.linearRampToValueAtTime(1.0, now + 0.04 + holdSec + releaseSec);
+    } catch {}
   }
 
   async _loadBuffer(key, url) {
@@ -126,16 +178,20 @@ class GameAudioEngine {
   }
 
   setBgmVolume(v) {
-    this.bgmVol = Math.max(0, Math.min(1, Number(v)));
-    localStorage.setItem('aa_bgm_vol', String(this.bgmVol));
+    const n = Number(v);
+    if (!Number.isFinite(n)) return;
+    this.bgmVol = Math.max(0, Math.min(1, n));
+    try { localStorage.setItem('aa_bgm_vol', String(this.bgmVol)); } catch {}
     if (this.bgmBus && !this.muted) {
       this.bgmBus.gain.setTargetAtTime(this.bgmVol, this.ctx.currentTime, 0.04);
     }
   }
 
   setSfxVolume(v) {
-    this.sfxVol = Math.max(0, Math.min(1, Number(v)));
-    localStorage.setItem('aa_sfx_vol', String(this.sfxVol));
+    const n = Number(v);
+    if (!Number.isFinite(n)) return;
+    this.sfxVol = Math.max(0, Math.min(1, n));
+    try { localStorage.setItem('aa_sfx_vol', String(this.sfxVol)); } catch {}
     if (this.sfxBus && !this.muted) {
       this.sfxBus.gain.setTargetAtTime(this.sfxVol, this.ctx.currentTime, 0.04);
     }
@@ -159,6 +215,7 @@ class GameAudioEngine {
   }
 
   async playBgm(key, fadeSec = 0.85) {
+    const seq = ++this.bgmSeq;
     this.desiredBgmKey = key;
     if (!this.unlocked) return;
     const info = BGM_TRACKS[key];
@@ -169,8 +226,8 @@ class GameAudioEngine {
     if (!ctx) return;
 
     const buf = await this._loadBuffer(`bgm:${key}`, info.url);
-    // Abort if desired track changed while decoding
-    if (!buf || this.desiredBgmKey !== key) return;
+    // Abort if desired track or newer playBgm call superseded us while decoding
+    if (!buf || seq !== this.bgmSeq || this.desiredBgmKey !== key) return;
 
     const now = ctx.currentTime;
 
@@ -214,7 +271,9 @@ class GameAudioEngine {
   }
 
   stopBgm(fadeSec = 0.45) {
+    this.bgmSeq += 1;
     this.desiredBgmKey = null;
+    this.pinchLocked = false;
     if (!this.ctx || !this.currentBgmNode || !this.currentBgmGain) return;
     const now = this.ctx.currentTime;
     const oldNode = this.currentBgmNode;
@@ -281,6 +340,7 @@ class GameAudioEngine {
 
   playCast(isUltimate = false, vfx = '') {
     if (isUltimate) {
+      this.duckBgm(0.42, 0.55, 0.35);
       this._playSfx('ult_cutin', { vol: 0.95 });
     } else if (vfx === 'BEAM') {
       this._playSfx('beam', { vol: 0.82 });
@@ -297,6 +357,7 @@ class GameAudioEngine {
 
   playHit(typeMult = 1.0, crit = false, isUlt = false, vfx = '') {
     if (isUlt) {
+      this.duckBgm(0.48, 0.42, 0.32);
       this._playSfx('hit_ult', { vol: 0.98 });
     } else if (vfx === 'DASH_SLASH') {
       this._playSfx('slash', { vol: 0.85, jitter: 0.08 });
@@ -330,6 +391,7 @@ class GameAudioEngine {
   }
 
   playKo() {
+    this.duckBgm(0.32, 0.75, 0.45);
     this._playSfx('ko', { vol: 1.0 });
   }
 
@@ -338,12 +400,16 @@ class GameAudioEngine {
   }
 
   startBgm(pinch = false) {
+    this.pinchLocked = !!pinch;
     this.playBgm(pinch ? 'pinch' : 'battle', 0.75);
   }
 
   setBgmPinch(pinch) {
+    if (this.pinchLocked) return;
     if (pinch && this.desiredBgmKey === 'battle') {
       this.playBgm('pinch', 0.95);
+    } else if (!pinch && this.desiredBgmKey === 'pinch') {
+      this.playBgm('battle', 0.95);
     }
   }
 }

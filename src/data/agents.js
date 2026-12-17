@@ -9,7 +9,7 @@ export const AGENTS = [
     type: 'LIFE',
     role: '밸런스·방어 지속전',
     img: './assets/images/01_meta_muse.jpg',
-    stats: { hp: 115, tk: 100, atk: 75, def: 85, spd: 75 },
+    stats: { hp: 112, tk: 100, atk: 75, def: 82, spd: 75 },
     passive: {
       id: 'muse_vm',
       name: 'Muse Secure VM',
@@ -31,8 +31,8 @@ export const AGENTS = [
       {
         id: 'bg_cart', name: '백그라운드 장바구니', type: 'LIFE', kind: 'attack',
         cost: 35, power: 70, vfx: 'PROJECTILE', intensity: 'medium',
-        effects: { delayedHit: { delay: 1, power: 25, type: 'LIFE', name: '백그라운드 결제 추가타' } },
-        desc: '공격 후 다음 턴 종료 시 위력 25의 백그라운드 추가타 발동.'
+        effects: { delayedHit: { delay: 1, power: 20, type: 'LIFE', name: '백그라운드 결제 추가타' } },
+        desc: '공격 후 다음 턴 종료 시 위력 20의 백그라운드 추가타 발동.'
       },
       {
         id: 'auto_approved', name: '승인 완료: 풀 오토 실행', type: 'LIFE', kind: 'attack',
@@ -51,11 +51,11 @@ export const AGENTS = [
     type: 'LIFE',
     role: '고화력 변칙 딜러',
     img: './assets/images/02_pickle.jpg',
-    stats: { hp: 105, tk: 95, atk: 90, def: 65, spd: 95 },
+    stats: { hp: 106, tk: 95, atk: 90, def: 68, spd: 95 },
     passive: {
       id: 'dawn_reset',
       name: '새벽 4시 초기화',
-      desc: 'HP가 40% 이하로 떨어지는 순간(1회 한정) TK를 100% 즉시 완전 회복한다.'
+      desc: 'HP가 40% 이하로 떨어지는 순간(1회 한정) TK 100% 완전 회복 + HP 8% 긴급 복구.'
     },
     skills: [
       {
@@ -72,15 +72,15 @@ export const AGENTS = [
       },
       {
         id: 'browser_rush', name: '가상 브라우저 러시', type: 'LIFE', kind: 'attack',
-        cost: 35, power: 75, vfx: 'DASH_SLASH', intensity: 'medium',
+        cost: 35, power: 76, vfx: 'DASH_SLASH', intensity: 'medium',
         effects: { enemyStatChance: { stat: 'def', val: -20, turns: 2, chance: 0.35 } },
         desc: '클라우드 브라우저로 급습. 35% 확률로 2턴간 상대 DEF -20%.'
       },
       {
         id: 'voice_call_bomb', name: 'AI 대리 통화 폭격', type: 'LIFE', kind: 'attack',
-        cost: 55, power: 115, vfx: 'SHOCKWAVE', intensity: 'ultimate',
-        effects: { status: { id: 'HALLUCINATION', chance: 0.40 }, localRecoil: 14 },
-        desc: '"OOO님의 AI 비서입니다!" 40% 확률로 🌀 환각. (온디바이스 상대 시 반동 14)'
+        cost: 55, power: 116, vfx: 'SHOCKWAVE', intensity: 'ultimate',
+        effects: { status: { id: 'HALLUCINATION', chance: 0.40 }, localRecoil: 10 },
+        desc: '"OOO님의 AI 비서입니다!" 40% 확률로 🌀 환각. (온디바이스 상대 시 반동 10)'
       }
     ]
   },
@@ -93,7 +93,7 @@ export const AGENTS = [
     type: 'LIFE',
     role: '초고속 연비형 어태커',
     img: './assets/images/18_naver_bird.jpg',
-    stats: { hp: 105, tk: 97, atk: 84, def: 72, spd: 92 },
+    stats: { hp: 110, tk: 97, atk: 88, def: 75, spd: 92 },
     passive: {
       id: 'native_api',
       name: '자체 API 직결',
@@ -135,7 +135,7 @@ export const AGENTS = [
     type: 'LIFE',
     role: '선제 견제·장기전 서포터',
     img: './assets/images/19_kakao_toktokbaksa.png',
-    stats: { hp: 120, tk: 105, atk: 70, def: 80, spd: 75 },
+    stats: { hp: 120, tk: 105, atk: 76, def: 80, spd: 75 },
     passive: {
       id: 'national_seontok',
       name: '전국민 선톡',
@@ -156,13 +156,13 @@ export const AGENTS = [
       },
       {
         id: 'ktx_express', name: 'KTX 원스톱 예매', type: 'LIFE', kind: 'attack',
-        cost: 30, power: 72, priority: 1, vfx: 'DASH_SLASH', intensity: 'medium',
+        cost: 30, power: 78, priority: 1, vfx: 'DASH_SLASH', intensity: 'medium',
         effects: {},
         desc: '우선도 +1 고속 열차 돌진 공격.'
       },
       {
         id: 'consortium_all', name: '15개사 컨소시엄 총공격', type: 'LIFE', kind: 'attack',
-        cost: 55, power: 100, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
+        cost: 55, power: 108, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
         effects: { turnScalePower: 5, turnScaleMax: 30 },
         desc: '경과 턴 수 × 5(최대 +30) 추가 위력이 붙는 장기전 궁극기.'
       }
@@ -179,11 +179,11 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '상시 회복 올라운더',
     img: './assets/images/03_openai_dots.png',
-    stats: { hp: 110, tk: 115, atk: 80, def: 75, spd: 70 },
+    stats: { hp: 112, tk: 115, atk: 82, def: 78, spd: 70 },
     passive: {
       id: 'always_on',
       name: 'Always-On 백그라운드',
-      desc: '매 턴 종료 시 자체 HP +4% 및 TK +5를 상시 추가 회복한다.'
+      desc: '매 턴 종료 시 자체 HP +3% 및 TK +5를 상시 추가 회복한다.'
     },
     skills: [
       {
@@ -200,13 +200,13 @@ export const AGENTS = [
       },
       {
         id: 'slack_teams_call', name: '슬랙·팀즈 크로스콜', type: 'CLOUD', kind: 'attack',
-        cost: 35, power: 75, vfx: 'SHOCKWAVE', intensity: 'medium',
+        cost: 35, power: 76, vfx: 'SHOCKWAVE', intensity: 'medium',
         effects: { status: { id: 'RATE_LIMIT', chance: 0.35 } },
         desc: '협업 채널 동시 호출. 35% 확률로 ⚡ 레이트 리밋 부여.'
       },
       {
         id: 'gpt6_astra', name: 'GPT-6 아스트라 자율 완결', type: 'CLOUD', kind: 'attack',
-        cost: 55, power: 115, vfx: 'BEAM', intensity: 'ultimate',
+        cost: 55, power: 116, vfx: 'BEAM', intensity: 'ultimate',
         effects: { ignoreShield: true },
         desc: '상대의 🛡️ 승인 대기·방어 효과를 관통하는 프론티어 광선.'
       }
@@ -221,36 +221,36 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '선제 브리핑·정밀 전략가',
     img: './assets/images/06_claude_duet_cowork.jpg',
-    stats: { hp: 110, tk: 105, atk: 85, def: 80, spd: 70 },
+    stats: { hp: 110, tk: 105, atk: 83, def: 80, spd: 70 },
     passive: {
       id: 'morning_brief',
       name: '모닝 브리핑',
-      desc: '전투 1턴째 무조건 선공하며, 홀수 턴마다 ATK +14% 보너스를 얻는다.'
+      desc: '전투 1턴째 무조건 선공하며, 홀수 턴마다 ATK +10% 보너스를 얻는다.'
     },
     skills: [
       {
         id: 'conflict_detect', name: '일정 충돌 감지', type: 'CLOUD', kind: 'attack',
-        cost: 0, power: 44, vfx: 'PROJECTILE', intensity: 'light',
+        cost: 0, power: 42, vfx: 'PROJECTILE', intensity: 'light',
         effects: { selfTk: 12 },
         desc: '빈틈을 선제 포착해 타격하고 +12 TK 충전.'
       },
       {
         id: 'hitl_barrier', name: 'Human-in-the-loop 배리어', type: 'CLOUD', kind: 'support',
-        cost: 22, power: 0, vfx: 'SHIELD_DOME', intensity: 'medium',
-        effects: { selfApproval: true, selfHealPct: 14, selfStat: { atk: 20, turns: 2 } },
-        desc: '🛡️ 승인 대기 + HP 14% 회복 + 2턴간 ATK +20%.'
+        cost: 24, power: 0, vfx: 'SHIELD_DOME', intensity: 'medium',
+        effects: { selfApproval: true, selfHealPct: 12, selfStat: { atk: 18, turns: 2 } },
+        desc: '🛡️ 승인 대기 + HP 12% 회복 + 2턴간 ATK +18%.'
       },
       {
         id: 'local_sandbox_report', name: '로컬 샌드박스 리포트', type: 'LOCAL', kind: 'attack',
-        cost: 35, power: 84, vfx: 'DASH_SLASH', intensity: 'medium',
+        cost: 35, power: 82, vfx: 'DASH_SLASH', intensity: 'medium',
         effects: {},
         desc: '코워크 로컬 파일 실행! 온디바이스 속성으로 라이프 상성 견제.'
       },
       {
         id: 'opus_55_finish', name: '오퍼스 5.5 선제 완결', type: 'CLOUD', kind: 'attack',
-        cost: 55, power: 122, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
-        effects: { bonusIfHighHp: 1.20 },
-        desc: '상대 HP가 50% 이상일 때 위력 +20% 증폭되는 정밀 타격.'
+        cost: 55, power: 118, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
+        effects: { bonusIfHighHp: 1.18 },
+        desc: '상대 HP가 50% 이상일 때 위력 +18% 증폭되는 정밀 타격.'
       }
     ]
   },
@@ -263,16 +263,16 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '멀티봇 콤보·카피 딜러',
     img: './assets/images/07_grok_bot.png',
-    stats: { hp: 105, tk: 100, atk: 90, def: 70, spd: 85 },
+    stats: { hp: 105, tk: 100, atk: 87, def: 71, spd: 84 },
     passive: {
       id: 'multibot_relay',
       name: '멀티봇 릴레이',
-      desc: '공격 스킬을 2회 사용할 때마다 서브 봇이 위력 25의 추가 추격타를 가한다.'
+      desc: '공격 스킬을 2회 사용할 때마다 서브 봇이 위력 21의 추가 추격타를 가한다.'
     },
     skills: [
       {
         id: 'legacy_click', name: '레거시 UI 클릭', type: 'CLOUD', kind: 'attack',
-        cost: 0, power: 42, vfx: 'PROJECTILE', intensity: 'light',
+        cost: 0, power: 40, vfx: 'PROJECTILE', intensity: 'light',
         effects: { selfTk: 10 },
         desc: '가상 마우스로 정밀 타격하고 +10 TK 충전.'
       },
@@ -284,13 +284,13 @@ export const AGENTS = [
       },
       {
         id: 'group_thread_combo', name: '그룹 스레드 협공', type: 'CLOUD', kind: 'attack',
-        cost: 35, power: 28, hits: 3, vfx: 'MULTI_STRIKE', intensity: 'medium',
+        cost: 35, power: 27, hits: 3, vfx: 'MULTI_STRIKE', intensity: 'medium',
         effects: {},
-        desc: '서브 봇 3기가 연속 돌진 (위력 28 × 3회, 방어막 파괴 특화).'
+        desc: '서브 봇 3기가 연속 돌진 (위력 27 × 3회, 방어막 파괴 특화).'
       },
       {
         id: 'cloud_24h', name: '24시간 클라우드 풀가동', type: 'CLOUD', kind: 'attack',
-        cost: 55, power: 118, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
+        cost: 55, power: 115, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
         effects: { status: { id: 'OVERLOAD', chance: 0.35 } },
         desc: '전 봇 군집 포위 폭격. 35% 확률로 🔥 과부하 부여.'
       }
@@ -305,7 +305,7 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '엔터프라이즈 탱커',
     img: './assets/images/08_microsoft_copilot.webp',
-    stats: { hp: 130, tk: 105, atk: 65, def: 95, spd: 55 },
+    stats: { hp: 128, tk: 105, atk: 78, def: 94, spd: 55 },
     passive: {
       id: 'enterprise_gov',
       name: '엔터프라이즈 거버넌스',
@@ -314,7 +314,7 @@ export const AGENTS = [
     skills: [
       {
         id: 'graph_query', name: '오피스 그래프 조회', type: 'CLOUD', kind: 'attack',
-        cost: 0, power: 38, vfx: 'PROJECTILE', intensity: 'light',
+        cost: 0, power: 40, vfx: 'PROJECTILE', intensity: 'light',
         effects: { selfTk: 12 },
         desc: '사내 데이터를 조회해 타격하며 +12 TK를 회복.'
       },
@@ -326,13 +326,13 @@ export const AGENTS = [
       },
       {
         id: 'studio_trigger', name: '코파일럿 스튜디오 트리거', type: 'CLOUD', kind: 'attack',
-        cost: 35, power: 72, vfx: 'BEAM', intensity: 'medium',
+        cost: 35, power: 82, vfx: 'BEAM', intensity: 'medium',
         effects: { bonusIfSelfBuffed: 1.30 },
-        desc: '자신이 스탯 버프 상태라면 위력이 +30% 증폭되는 반격 빔.'
+        desc: '자신이 버프 상태라면 위력이 +30% 증폭되는 반격 빔.'
       },
       {
         id: 'm365_lockdown', name: 'M365 오토파일럿 락다운', type: 'CLOUD', kind: 'attack',
-        cost: 50, power: 98, vfx: 'DEBUFF_GLITCH', intensity: 'ultimate',
+        cost: 50, power: 110, vfx: 'DEBUFF_GLITCH', intensity: 'ultimate',
         effects: { status: { id: 'BLOCKED', chance: 1.0 } },
         desc: '보안 정책 강제 집행! 100% 확률로 1턴 🔒 접근 차단.'
       }
@@ -349,7 +349,7 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '실시간 멀티모달 만능형',
     img: './assets/images/04_google_gemini_agent.png',
-    stats: { hp: 110, tk: 100, atk: 85, def: 70, spd: 85 },
+    stats: { hp: 112, tk: 100, atk: 85, def: 72, spd: 85 },
     passive: {
       id: 'world_model',
       name: '실시간 월드 모델',
@@ -370,13 +370,13 @@ export const AGENTS = [
       },
       {
         id: 'mariner_voyage', name: '마리너 브라우저 항해', type: 'ORACLE', kind: 'attack',
-        cost: 35, power: 75, vfx: 'BEAM', intensity: 'medium',
+        cost: 35, power: 76, vfx: 'BEAM', intensity: 'medium',
         effects: { status: { id: 'RATE_LIMIT', chance: 0.35 } },
         desc: '다중 웹 자동화 빔. 35% 확률로 ⚡ 레이트 리밋 부여.'
       },
       {
         id: 'zero_latency', name: '멀티모달 제로 레이턴시', type: 'ORACLE', kind: 'attack',
-        cost: 55, power: 112, priority: 1, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
+        cost: 55, power: 114, priority: 1, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
         effects: {},
         desc: '우선도 +1 초저지연 4색 프리즘 궁극 광선.'
       }
@@ -391,7 +391,7 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '대규모 병렬·충전 딜러',
     img: './assets/images/09_manus.png',
-    stats: { hp: 105, tk: 105, atk: 92, def: 68, spd: 80 },
+    stats: { hp: 112, tk: 105, atk: 93, def: 74, spd: 82 },
     passive: {
       id: 'wide_research',
       name: 'Wide Research',
@@ -412,13 +412,13 @@ export const AGENTS = [
       },
       {
         id: 'parallel_50', name: '병렬 리서치 4연사', type: 'ORACLE', kind: 'attack',
-        cost: 35, power: 20, hits: 4, vfx: 'MULTI_STRIKE', intensity: 'medium',
+        cost: 35, power: 22, hits: 4, vfx: 'MULTI_STRIKE', intensity: 'medium',
         effects: {},
-        desc: '슬라이드·데이터 카드 4연속 발사 (위력 20 × 4회, 패시브 적용).'
+        desc: '슬라이드·데이터 카드 4연속 발사 (위력 22 × 4회, 패시브 적용).'
       },
       {
         id: 'fullstack_deck', name: '풀스택 데크 납품', type: 'ORACLE', kind: 'attack',
-        cost: 55, power: 125, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
+        cost: 55, power: 130, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
         effects: { selfStat: { spd: -25, turns: 1 } },
         desc: '압도적 결과물 투하! 대신 다음 1턴간 자신 SPD -25%.'
       }
@@ -433,7 +433,7 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '초고화력 유리대포',
     img: './assets/images/10_genspark.jpg',
-    stats: { hp: 100, tk: 100, atk: 95, def: 65, spd: 90 },
+    stats: { hp: 105, tk: 100, atk: 95, def: 69, spd: 90 },
     passive: {
       id: 'moa_fusion',
       name: 'Mixture-of-Agents',
@@ -475,11 +475,11 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '초고속 팩트체크 저격수',
     img: './assets/images/11_perplexity.jpg',
-    stats: { hp: 98, tk: 102, atk: 85, def: 70, spd: 95 },
+    stats: { hp: 101, tk: 102, atk: 86, def: 72, spd: 95 },
     passive: {
       id: 'citation_shield',
       name: '출처 검증 (Citation)',
-      desc: '🌀 환각 상태이상 완전 면역 + 버프 없는/해제된 상대에게 피해 +8%.'
+      desc: '🌀 환각 상태이상 완전 면역 + 버프 없는/해제된 상대에게 피해 +9%.'
     },
     skills: [
       {
@@ -490,19 +490,19 @@ export const AGENTS = [
       },
       {
         id: 'hey_plex', name: '헤이 플렉스 (갤럭시 호출)', type: 'LOCAL', kind: 'attack',
-        cost: 20, power: 56, priority: 1, vfx: 'DASH_SLASH', intensity: 'medium',
+        cost: 20, power: 58, priority: 1, vfx: 'DASH_SLASH', intensity: 'medium',
         effects: {},
         desc: '우선도 +1 온디바이스 속성 저코스트 선공 견제기.'
       },
       {
         id: 'factcheck_dispel', name: '팩트체크 디스펠', type: 'ORACLE', kind: 'attack',
-        cost: 30, power: 68, vfx: 'DEBUFF_GLITCH', intensity: 'medium',
+        cost: 30, power: 70, vfx: 'DEBUFF_GLITCH', intensity: 'medium',
         effects: { dispelEnemy: true },
         desc: '상대의 모든 버프와 🛡️ 승인 대기를 즉시 제거하며 타격.'
       },
       {
         id: 'deep_research_beam', name: '딥 리서치 풀 리포트', type: 'ORACLE', kind: 'attack',
-        cost: 50, power: 112, vfx: 'BEAM', intensity: 'ultimate',
+        cost: 50, power: 113, vfx: 'BEAM', intensity: 'ultimate',
         effects: { ignoreDefBuff: true },
         desc: '상대의 DEF 상승 버프를 완전히 무시하는 관통 리서치 빔.'
       }
@@ -519,11 +519,11 @@ export const AGENTS = [
     type: 'CODE',
     role: '무인 누적 성장 엔지니어',
     img: './assets/images/12_devin.jpg',
-    stats: { hp: 115, tk: 100, atk: 85, def: 80, spd: 70 },
+    stats: { hp: 112, tk: 100, atk: 85, def: 78, spd: 70 },
     passive: {
       id: 'auto_pipeline',
       name: '자율 파이프라인',
-      desc: '턴이 지날 때마다 자신의 ATK가 +6%씩 영구 누적된다(최대 +30%).'
+      desc: '턴이 지날 때마다 자신의 ATK가 +5%씩 영구 누적된다(최대 +25%).'
     },
     skills: [
       {
@@ -546,9 +546,9 @@ export const AGENTS = [
       },
       {
         id: 'force_push', name: '무인 PR 머지 (Force Push)', type: 'CODE', kind: 'attack',
-        cost: 55, power: 115, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
-        effects: { executeThreshold: 0.35, executeBonus: 1.28 },
-        desc: '상대 HP가 35% 이하이면 위력 +28%의 마무리 일격.'
+        cost: 55, power: 114, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
+        effects: { executeThreshold: 0.35, executeBonus: 1.25 },
+        desc: '상대 HP가 35% 이하이면 위력 +25%의 마무리 일격.'
       }
     ]
   },
@@ -561,7 +561,7 @@ export const AGENTS = [
     type: 'CODE',
     role: '병렬 컨테이너 고속 딜러',
     img: './assets/images/13_openai_codex.png',
-    stats: { hp: 106, tk: 102, atk: 90, def: 72, spd: 88 },
+    stats: { hp: 110, tk: 102, atk: 93, def: 75, spd: 88 },
     passive: {
       id: 'parallel_container',
       name: '병렬 컨테이너',
@@ -582,13 +582,13 @@ export const AGENTS = [
       },
       {
         id: 'parallel_diff', name: '병렬 디프 스트라이크', type: 'CODE', kind: 'attack',
-        cost: 35, power: 29, hits: 3, vfx: 'MULTI_STRIKE', intensity: 'medium',
+        cost: 35, power: 30, hits: 3, vfx: 'MULTI_STRIKE', intensity: 'medium',
         effects: {},
-        desc: '3개 컨테이너에서 동시 Diff 타격 (위력 29 × 3회, 독립 치명타).'
+        desc: '3개 컨테이너에서 동시 Diff 타격 (위력 30 × 3회, 독립 치명타).'
       },
       {
         id: 'full_test_sweep', name: '클라우드 풀 테스트 스윕', type: 'CODE', kind: 'attack',
-        cost: 55, power: 115, vfx: 'BEAM', intensity: 'ultimate',
+        cost: 55, power: 120, vfx: 'BEAM', intensity: 'ultimate',
         effects: { status: { id: 'RATE_LIMIT', chance: 0.35 } },
         desc: '전 구간 테스트 광선. 35% 확률로 ⚡ 레이트 리밋 부여.'
       }
@@ -603,11 +603,11 @@ export const AGENTS = [
     type: 'CODE',
     role: '정밀 리팩터링·방어 관통',
     img: './assets/images/14_claude_code.jpg',
-    stats: { hp: 105, tk: 105, atk: 87, def: 73, spd: 75 },
+    stats: { hp: 105, tk: 105, atk: 83, def: 73, spd: 75 },
     passive: {
       id: 'arch_insight',
       name: '아키텍처 통찰',
-      desc: '모든 공격이 상대 DEF의 15%를 영구적으로 관통한다.'
+      desc: '모든 공격이 상대 DEF의 11%를 영구적으로 관통한다.'
     },
     skills: [
       {
@@ -619,18 +619,18 @@ export const AGENTS = [
       {
         id: 'mcp_chain', name: 'MCP 서버 체인', type: 'CODE', kind: 'support',
         cost: 25, power: 0, vfx: 'BUFF_AURA', intensity: 'medium',
-        effects: { nextFree: true, nextBoost: 1.25 },
-        desc: '다음 공격 스킬의 TK 소모 0 + 위력 +25% 증폭.'
+        effects: { nextFree: true, nextBoost: 1.24 },
+        desc: '다음 공격 스킬의 TK 소모 0 + 위력 +24% 증폭.'
       },
       {
         id: 'mass_refactor', name: '대규모 리팩터링', type: 'CODE', kind: 'attack',
-        cost: 35, power: 78, vfx: 'DASH_SLASH', intensity: 'medium',
-        effects: { enemyStatChance: { stat: 'def', val: -20, turns: 2, chance: 0.60 } },
-        desc: '구조를 해체하는 참격. 60% 확률로 2턴간 상대 DEF -20%.'
+        cost: 35, power: 76, vfx: 'DASH_SLASH', intensity: 'medium',
+        effects: { enemyStatChance: { stat: 'def', val: -20, turns: 2, chance: 0.55 } },
+        desc: '구조를 해체하는 참격. 55% 확률로 2턴간 상대 DEF -20%.'
       },
       {
         id: 'subagent_swarm', name: '서브에이전트 스웜 실행', type: 'CODE', kind: 'attack',
-        cost: 55, power: 118, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
+        cost: 55, power: 112, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
         effects: { status: { id: 'OVERLOAD', chance: 0.35 } },
         desc: '서브에이전트 군집 일제 타격. 35% 확률로 🔥 과부하 부여.'
       }
@@ -645,11 +645,11 @@ export const AGENTS = [
     type: 'CODE',
     role: '안정형·지연 폭격 전략가',
     img: './assets/images/15_github_copilot.jpg',
-    stats: { hp: 115, tk: 110, atk: 75, def: 80, spd: 70 },
+    stats: { hp: 114, tk: 110, atk: 76, def: 80, spd: 70 },
     passive: {
       id: 'gh_actions_async',
       name: 'GitHub Actions 비동기',
-      desc: 'HP가 50% 이하로 떨어지는 순간(1회) 자동으로 +25 TK 및 🛡️ 승인 대기 획득.'
+      desc: 'HP가 50% 이하로 떨어지는 순간(1회) +25 TK & 🛡️ 승인 대기 획득. (3vs3 교체 시 최대 2회 팀원에게 +20 TK & 보호막 전달)'
     },
     skills: [
       {
@@ -661,18 +661,18 @@ export const AGENTS = [
       {
         id: 'issue_to_pr', name: '이슈-투-PR 예약', type: 'CODE', kind: 'support',
         cost: 28, power: 0, vfx: 'BUFF_AURA', intensity: 'medium',
-        effects: { delayedHit: { delay: 2, power: 76, type: 'CODE', name: '비동기 PR 폭격' }, selfStat: { def: 15, turns: 2 } },
-        desc: '2턴 뒤 위력 76의 비동기 PR 폭격 예약 + 2턴간 DEF +15%.'
+        effects: { delayedHit: { delay: 2, power: 70, type: 'CODE', name: '비동기 PR 폭격' }, selfStat: { def: 15, turns: 2 } },
+        desc: '2턴 뒤 위력 70의 비동기 PR 폭격 예약 + 2턴간 DEF +15%.'
       },
       {
         id: 'agent_debug', name: '에이전트 모드 디버깅', type: 'CODE', kind: 'attack',
-        cost: 30, power: 68, vfx: 'DASH_SLASH', intensity: 'medium',
+        cost: 30, power: 70, vfx: 'DASH_SLASH', intensity: 'medium',
         effects: { cleanse: true },
         desc: '자신의 디버프 상태이상을 즉시 해제하며 공격.'
       },
       {
         id: 'cicd_deploy', name: '멀티 모델 CI/CD 배포', type: 'CODE', kind: 'attack',
-        cost: 52, power: 102, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
+        cost: 52, power: 104, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
         effects: { selfHealPct: 10 },
         desc: '강력한 배포 폭격과 동시에 자신의 HP 10% 회복.'
       }
@@ -687,11 +687,11 @@ export const AGENTS = [
     type: 'CODE',
     role: '최속 치명타 스페셜리스트',
     img: './assets/images/16_cursor.png',
-    stats: { hp: 103, tk: 97, atk: 90, def: 70, spd: 100 },
+    stats: { hp: 107, tk: 97, atk: 93, def: 73, spd: 100 },
     passive: {
       id: 'cursor_worktree',
       name: 'Cursor 3 워크트리',
-      desc: '전투 1~2턴 동안 회피율 +22%의 잔상 효과를 유지한다.'
+      desc: '전투 1~2턴 동안 회피율 +20%의 잔상 효과를 유지한다.'
     },
     skills: [
       {
@@ -708,13 +708,13 @@ export const AGENTS = [
       },
       {
         id: 'composer_slash', name: '컴포저 멀티파일 슬래시', type: 'CODE', kind: 'attack',
-        cost: 35, power: 78, vfx: 'DASH_SLASH', intensity: 'medium',
+        cost: 35, power: 80, vfx: 'DASH_SLASH', intensity: 'medium',
         effects: { shieldBreaker: 1.25 },
         desc: '상대가 방어막 상태면 파괴하며 위력 +25%.'
       },
       {
         id: 'parallel_overdrive', name: '병렬 에이전트 오버드라이브', type: 'CODE', kind: 'attack',
-        cost: 55, power: 112, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
+        cost: 55, power: 114, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
         effects: { fasterBonus: 1.18 },
         desc: '자신의 SPD가 상대보다 높으면 위력 +18% 증폭.'
       }
@@ -731,7 +731,7 @@ export const AGENTS = [
     type: 'LOCAL',
     role: '절대 방어·반격 요새',
     img: './assets/images/05_apple_intelligence.png',
-    stats: { hp: 122, tk: 100, atk: 78, def: 92, spd: 60 },
+    stats: { hp: 122, tk: 100, atk: 82, def: 96, spd: 60 },
     passive: {
       id: 'private_cloud',
       name: 'Private Cloud Compute',
@@ -758,7 +758,7 @@ export const AGENTS = [
       },
       {
         id: 'neural_burst', name: '애플 실리콘 뉴럴 버스트', type: 'LOCAL', kind: 'attack',
-        cost: 55, power: 116, vfx: 'BEAM', intensity: 'ultimate',
+        cost: 55, power: 122, vfx: 'BEAM', intensity: 'ultimate',
         effects: { useDefAsAtk: true },
         desc: '자신의 높은 DEF 수치를 ATK 대신 적용해 방출하는 요새형 필살기!'
       }
@@ -773,7 +773,7 @@ export const AGENTS = [
     type: 'LOCAL',
     role: '로컬 주권·카운터 브루저',
     img: './assets/images/17_openclaw.png',
-    stats: { hp: 115, tk: 95, atk: 88, def: 82, spd: 70 },
+    stats: { hp: 118, tk: 95, atk: 88, def: 85, spd: 70 },
     passive: {
       id: 'self_hosted',
       name: '셀프 호스팅 주권',
@@ -801,8 +801,8 @@ export const AGENTS = [
       {
         id: 'exfoliate_root', name: '풀 루트 권한 (EXFOLIATE!)', type: 'LOCAL', kind: 'attack',
         cost: 55, power: 128, vfx: 'ULT_CINEMATIC', intensity: 'ultimate',
-        effects: { recoilPct: 9 },
-        desc: '초강력 루트 권한 해방! 반동으로 자신 최대 HP 9% 소모.'
+        effects: { recoilPct: 6 },
+        desc: '초강력 루트 권한 해방! 반동으로 자신 최대 HP 6% 소모.'
       }
     ]
   },
@@ -815,16 +815,16 @@ export const AGENTS = [
     type: 'LOCAL',
     role: '마나 번·전략 서포터',
     img: './assets/images/20_skt_aster_adot.jpg',
-    stats: { hp: 115, tk: 110, atk: 75, def: 75, spd: 75 },
+    stats: { hp: 116, tk: 110, atk: 78, def: 76, spd: 75 },
     passive: {
       id: 'call_summary_drain',
       name: '통화 녹음·요약',
-      desc: '상대가 공격 스킬을 사용할 때마다 상대 TK를 5 흡수해 자신에게 충전한다.'
+      desc: '상대가 공격 스킬을 사용할 때마다 상대 보유 TK를 최대 6 흡수해 자신에게 충전한다.'
     },
     skills: [
       {
         id: 'ai_note', name: 'AI 노트 기록', type: 'LOCAL', kind: 'attack',
-        cost: 0, power: 38, vfx: 'PROJECTILE', intensity: 'light',
+        cost: 0, power: 40, vfx: 'PROJECTILE', intensity: 'light',
         effects: { selfTk: 12 },
         desc: '음파 노트로 타격하며 +12 TK를 회복.'
       },
@@ -836,13 +836,13 @@ export const AGENTS = [
       },
       {
         id: 'call_intercept', name: '통화 인터셉트', type: 'LOCAL', kind: 'attack',
-        cost: 35, power: 72, vfx: 'SHOCKWAVE', intensity: 'medium',
+        cost: 35, power: 76, vfx: 'SHOCKWAVE', intensity: 'medium',
         effects: { drainEnemyTk: 22 },
         desc: '상대의 토큰을 22 즉시 소멸시키는 마나 번 공격!'
       },
       {
         id: 'aster_pivot', name: '에스터 피벗: 사내 총동원', type: 'LOCAL', kind: 'attack',
-        cost: 55, power: 110, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
+        cost: 55, power: 112, vfx: 'ORBIT_SWARM', intensity: 'ultimate',
         effects: { status: { id: 'RATE_LIMIT', chance: 0.40 } },
         desc: '1인 1에이전트 총공격. 40% 확률로 ⚡ 레이트 리밋 부여.'
       }
