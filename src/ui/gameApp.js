@@ -13,6 +13,7 @@ import {
   getAliveBench,
   switchFighter,
   resolveActionOrder,
+  resolveActionOrderDetailed,
   resolveAlternatingOrder,
   executeSingleAction,
   resolveTurnEnd
@@ -68,6 +69,8 @@ class GameApp {
     this.forcedSwitchPending = false;
     this.busy = false;
     this.inputLockUntil = 0;
+    this.actingSide = null;
+    this.calloutResults = [];
     this.logs = [];
     this.lastResultPayload = null;
     this.tutStep = 0;
@@ -749,6 +752,9 @@ class GameApp {
   async startBattle() {
     this.busy = true;
     this.forcedSwitchPending = false;
+    this.actingSide = null;
+    this._hideActionCallout();
+    this._setLastActionSummary('');
     this.logs = [];
     document.getElementById('battleLog').innerHTML = '';
     document.getElementById('battleLog').classList.add('hidden');
@@ -870,6 +876,9 @@ class GameApp {
     this.arena.setTimeScale(1.0);
     this.tourney.active = false;
     this.forcedSwitchPending = false;
+    this.actingSide = null;
+    this._hideActionCallout();
+    this._setLastActionSummary('');
     document.getElementById('fxOverlay').innerHTML = '';
     document.getElementById('battleScreen').classList.add('hidden');
     document.getElementById('resultModal').classList.add('hidden');
@@ -975,8 +984,23 @@ class GameApp {
     const actedFirst = this.roundStepIndex === 0;
     this.roundStepIndex += 1;
 
+    const actorF = this.battleState.fighters[side];
+    const oppF = this.battleState.fighters[side === 'player' ? 'enemy' : 'player'];
+    const mySpd = getStat(actorF, 'spd');
+    const opSpd = getStat(oppF, 'spd');
+    const orderReason = actedFirst
+      ? (this.battleState.turn === 1 && actorF.agent.passive.id === 'morning_brief' ? '☀️ 모닝 브리핑 선공' : mySpd > opSpd ? `⚡ SPD 우위 (${mySpd} > ${opSpd})` : `🎲 동속 선공 (SPD ${mySpd})`)
+      : '후공 반격';
+    this._showActionCallout(side, `${actedFirst ? '1ST' : '2ND'} · ${orderReason}`, actorF.agent, action);
+
     const evs = executeSingleAction(this.battleState, side, action, actedFirst);
     for (const ev of evs) await this._playEvent(ev);
+
+    const summaryPart = this._formatActionSummaryChip(side, actorF.agent.name, action, evs);
+    this._setLastActionSummary(`직전 행동: ${summaryPart}`);
+
+    await sleep(Math.max(320, 440 / this.speedMult));
+    this._hideActionCallout();
 
     if (!this.battleState.winner && this.roundQueue.length === 0) {
       const endEvs = resolveTurnEnd(this.battleState, { preserveGuards: true });
@@ -1017,15 +1041,21 @@ class GameApp {
 
     const aiDiff = this._getCurrentAiDifficulty();
     const enemyAction = chooseAiAction(this.battleState, 'enemy', aiDiff);
-    const order = resolveActionOrder(this.battleState, playerAction, enemyAction);
+    const { order, reasonFirst, reasonSecond } = resolveActionOrderDetailed(this.battleState, playerAction, enemyAction);
 
     let playerNeedsForcedSwitch = false;
     let enemyFaintedThisTurn = false;
+    const turnSummaryParts = [];
 
     for (let i = 0; i < order.length; i++) {
       const side = order[i];
       if (this.battleState.fighters[side].hp <= 0) continue;
       const act = side === 'player' ? playerAction : enemyAction;
+      const actorAgent = this.battleState.fighters[side].agent;
+      const orderTag = i === 0 ? `1ST · ${reasonFirst}` : `2ND · ${reasonSecond}`;
+
+      this._showActionCallout(side, orderTag, actorAgent, act);
+
       const evs = executeSingleAction(this.battleState, side, act, i === 0);
       for (const ev of evs) {
         await this._playEvent(ev);
@@ -1042,8 +1072,29 @@ class GameApp {
           }
         }
       }
+
+      turnSummaryParts.push(this._formatActionSummaryChip(side, actorAgent.name, act, evs));
+
       // Critical v2.1 fix: if either fighter fainted on the first action, cancel the dead unit's queued action!
-      if (this.battleState.winner || playerNeedsForcedSwitch || enemyFaintedThisTurn) break;
+      if (this.battleState.winner || playerNeedsForcedSwitch || enemyFaintedThisTurn) {
+        await sleep(Math.max(260, 360 / this.speedMult));
+        this._hideActionCallout();
+        break;
+      }
+
+      // Rhythmic breathing beat between Action 1 (1ST) and Action 2 (2ND) so both actions read distinctly!
+      if (i === 0) {
+        await sleep(Math.max(420, 560 / this.speedMult));
+        this._hideActionCallout();
+        await sleep(140);
+      } else {
+        await sleep(Math.max(360, 480 / this.speedMult));
+        this._hideActionCallout();
+      }
+    }
+
+    if (turnSummaryParts.length > 0) {
+      this._setLastActionSummary(`직전 턴: ${turnSummaryParts.join('  ▶  ')}`);
     }
 
     if (!this.battleState.winner) {
@@ -1105,10 +1156,11 @@ class GameApp {
 
     if (ev.type === 'SWITCH') {
       audio.playBuff();
+      this._appendActionCalloutResult(`🔄 ${ev.agent.name} 출전!`);
       await this.arena.swapBattleUnit(ev.side, ev.agent);
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(520 / sp);
+      await sleep(Math.max(460, 560 / sp));
       return;
     }
 
@@ -1126,11 +1178,11 @@ class GameApp {
         const q = AGENT_FLAVOR[agent.id]?.quote;
         if (q) this._spawnQuoteBubble(ev.side, q);
         u?.playMotion('cast', 0.72 / sp);
-        await sleep(Math.max(680, 880 / sp));
+        await sleep(Math.max(720, 920 / sp));
       } else {
         this.arena.setCameraPreset('CAST_ZOOM', ev.side);
         u?.playMotion(ev.skill.kind === 'support' ? 'cast' : 'attack', 0.52 / sp);
-        await sleep(340 / sp);
+        await sleep(Math.max(460, 620 / sp));
       }
       this._renderHud();
       return;
@@ -1143,8 +1195,9 @@ class GameApp {
       const pos = this.arena.getSocketWorldPos(ev.side, 'center');
       this.arena.vfx.playSkillVfx('SHIELD_DOME', ev.vfxType, pos, pos, sp);
       if (ev.tkDelta > 0) this._spawnPopup(ev.side, `+${ev.tkDelta} TK`, 'tk', '방어 태세');
+      this._appendActionCalloutResult(`🛡️ 피해 -40% · +${ev.tkDelta || 25} TK 충전`);
       this._renderHud();
-      await sleep(500 / sp);
+      await sleep(Math.max(480, 600 / sp));
       return;
     }
 
@@ -1153,9 +1206,10 @@ class GameApp {
       const start = this.arena.getSocketWorldPos(ev.side, 'center');
       const target = this.arena.getSocketWorldPos(ev.target, 'center');
       this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, target, sp);
+      if (ev.message) this._appendActionCalloutResult(ev.message.replace(/^✨\s*/, ''));
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(500 / sp);
+      await sleep(Math.max(480, 600 / sp));
       return;
     }
 
@@ -1169,7 +1223,7 @@ class GameApp {
       if (isUlt && ev.vfx !== 'ULT_CINEMATIC') {
         this.arena.vfx.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp);
       }
-      await sleep(Math.min(340, vfxDur * 520) / sp);
+      await sleep(Math.max(200, Math.min(340, vfxDur * 520) / sp));
 
       const defUnit = this.arena.units[ev.side];
       defUnit?.playMotion('hit', 0.38 / sp);
@@ -1187,9 +1241,10 @@ class GameApp {
       const pCls = ev.crit ? 'crit' : ev.typeMult > 1 ? 'super' : ev.typeMult < 1 ? 'weak' : 'normal';
       const sub = ev.crit ? 'CRITICAL!' : ev.typeMult > 1 ? '효과 굉장!' : ev.typeMult < 1 ? '효과 별로' : '';
       this._spawnPopup(ev.side, `-${ev.totalDamage}`, pCls, sub);
+      this._appendActionCalloutResult(`💥 -${ev.totalDamage} 피해${sub ? ` (${sub})` : ''}`);
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(540 / sp);
+      await sleep(Math.max(480, 640 / sp));
       return;
     }
 
@@ -1198,31 +1253,35 @@ class GameApp {
         const start = ev.attacker ? this.arena.getSocketWorldPos(ev.attacker, 'front') : this.arena.getSocketWorldPos(ev.side, 'top');
         const end = this.arena.getSocketWorldPos(ev.side, 'center');
         this.arena.vfx.playSkillVfx(ev.vfx || 'PROJECTILE', ev.vfxType || 'CLOUD', start, end, sp);
-        await sleep(260 / sp);
+        await sleep(Math.max(200, 260 / sp));
         this.arena.units[ev.side]?.playMotion('hit', 0.3 / sp);
         this.arena.units[ev.side]?.triggerHitFlash(0.1);
         audio.playHit(1.0, false, false);
         this._spawnPopup(ev.side, `-${ev.damage}`, 'normal', ev.name || '추가타');
+        this._appendActionCalloutResult(`⚡ ${ev.name || '추가타'} -${ev.damage}`);
       } else if (ev.tkDelta) {
         audio.playBuff();
         this._spawnPopup(ev.side, `+${ev.tkDelta} TK`, 'tk', ev.name);
+        this._appendActionCalloutResult(`⚡ ${ev.name} +${ev.tkDelta} TK`);
       }
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(460 / sp);
+      await sleep(Math.max(440, 520 / sp));
       return;
     }
 
     if (ev.type === 'HEAL') {
       audio.playBuff();
       this._spawnPopup(ev.side, `+${ev.amount} HP`, 'heal', '회복');
+      this._appendActionCalloutResult(`💚 +${ev.amount} HP 회복`);
       this._renderHud();
-      await sleep(340 / sp);
+      await sleep(Math.max(380, 420 / sp));
       return;
     }
 
     if (ev.type === 'TK_GAIN') {
       this._spawnPopup(ev.side, `+${ev.amount} TK`, 'tk');
+      this._appendActionCalloutResult(`+${ev.amount} TK`);
       this._renderHud();
       return;
     }
@@ -1230,8 +1289,9 @@ class GameApp {
     if (ev.type === 'TK_DRAIN') {
       audio.playDebuff();
       this._spawnPopup(ev.side, `-${ev.amount} TK`, 'weak', '토큰 소멸');
+      this._appendActionCalloutResult(`-${ev.amount} TK 소멸`);
       this._renderHud();
-      await sleep(300 / sp);
+      await sleep(Math.max(360, 400 / sp));
       return;
     }
 
@@ -1239,9 +1299,10 @@ class GameApp {
       audio.playDebuff();
       const st = STATUSES[ev.statusId];
       this._spawnPopup(ev.side, `${st.icon} ${st.name}`, 'weak');
+      this._appendActionCalloutResult(`${st.icon} ${st.name} 부여`);
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(340 / sp);
+      await sleep(Math.max(420, 480 / sp));
       return;
     }
 
@@ -1251,16 +1312,23 @@ class GameApp {
       this.arena.units[ev.side]?.triggerHitFlash(0.09);
       this._spawnPopup(ev.side, `-${ev.damage}`, 'weak');
       this._renderHud();
-      await sleep(400 / sp);
+      await sleep(Math.max(380, 440 / sp));
       return;
     }
 
     if (ev.type === 'MISS' || ev.type === 'STALLED' || ev.type === 'SHIELD_BREAK' || ev.type === 'INFO') {
       if (ev.type === 'SHIELD_BREAK') audio.playShield();
-      if (ev.type === 'MISS') this._spawnPopup(ev.side, 'MISS!', 'tk');
+      if (ev.type === 'MISS') {
+        this._spawnPopup(ev.side, 'MISS!', 'tk');
+        this._appendActionCalloutResult('💨 빗나감 (MISS)');
+      } else if (ev.type === 'SHIELD_BREAK') {
+        this._appendActionCalloutResult('🛡️ 방어막 차단!');
+      } else if (ev.type === 'STALLED') {
+        this._appendActionCalloutResult('⚡ 행동 지연!');
+      }
       this._syncStatusVisuals();
       this._renderHud();
-      await sleep(380 / sp);
+      await sleep(Math.max(380, 440 / sp));
       return;
     }
 
@@ -1298,8 +1366,9 @@ class GameApp {
     const pt = this.arena.projectToScreen(side, 'top');
     const div = document.createElement('div');
     div.className = 'quote-bubble';
+    const minTop = window.innerWidth <= 860 ? 340 : 250;
     div.style.left = `${Math.max(150, Math.min(window.innerWidth - 150, pt.x))}px`;
-    div.style.top = `${Math.max(130, pt.y - 16)}px`;
+    div.style.top = `${Math.max(minTop, pt.y - 14)}px`;
     div.textContent = `“${quote}”`;
     overlay.appendChild(div);
     setTimeout(() => div.remove(), 1700);
@@ -1327,19 +1396,109 @@ class GameApp {
     }
   }
 
+  _showActionCallout(side, orderText, agent, action) {
+    this.actingSide = side;
+    this.calloutResults = [];
+    const el = document.getElementById('actionCallout');
+    const isEnemy = side === 'enemy';
+    const sideTag = this.gameMode === 'multi'
+      ? (isEnemy ? '🔴 2P' : '🔵 1P')
+      : (isEnemy ? '🔴 상대' : '🔵 내 팀');
+    const stIcon = action.kind === 'guard'
+      ? '🛡️'
+      : action.kind === 'switch'
+        ? '🔄'
+        : (TYPES[action.type]?.icon || TYPES[agent.type]?.icon || '⚡');
+
+    el.className = `action-callout ${isEnemy ? 'side-enemy' : 'side-player'}`;
+    document.getElementById('acOrder').textContent = orderText;
+    document.getElementById('acActor').textContent = `${sideTag} ${agent.name}`;
+    document.getElementById('acSkill').textContent = `${stIcon} 【${action.name}】`;
+    document.getElementById('acResult').textContent = action.kind === 'switch'
+      ? '벤치 에이전트 투입 중...'
+      : action.kind === 'guard'
+        ? '방어 태세 전개 중...'
+        : '스킬 시전 중...';
+
+    document.getElementById('captionBar')?.classList.add('hidden');
+    document.getElementById('lastActionStrip')?.classList.add('hidden');
+    el.classList.remove('hidden');
+    this._renderHud();
+  }
+
+  _appendActionCalloutResult(part) {
+    if (!part) return;
+    if (!this.calloutResults.includes(part)) this.calloutResults.push(part);
+    const el = document.getElementById('acResult');
+    if (el) el.textContent = this.calloutResults.slice(0, 3).join(' · ');
+  }
+
+  _hideActionCallout() {
+    this.actingSide = null;
+    const el = document.getElementById('actionCallout');
+    if (el) el.classList.add('hidden');
+    document.getElementById('captionBar')?.classList.remove('hidden');
+    const strip = document.getElementById('lastActionStrip');
+    if (strip && strip.innerHTML.trim()) strip.classList.remove('hidden');
+    document.getElementById('playerHud')?.classList.remove('acting-now');
+    document.getElementById('enemyHud')?.classList.remove('acting-now');
+  }
+
+  _setLastActionSummary(html) {
+    const el = document.getElementById('lastActionStrip');
+    if (!el) return;
+    if (!html) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+    } else {
+      el.innerHTML = html;
+      el.classList.remove('hidden');
+    }
+  }
+
+  _formatActionSummaryChip(side, agentName, act, evs) {
+    const dot = side === 'enemy' ? '🔴' : '🔵';
+    const dmgEv = evs.find(e => e.type === 'DAMAGE');
+    const swEv = evs.find(e => e.type === 'SWITCH');
+    const missEv = evs.find(e => e.type === 'MISS');
+    const brkEv = evs.find(e => e.type === 'SHIELD_BREAK');
+    const healEv = evs.find(e => e.type === 'HEAL');
+    let outcome = '';
+    if (swEv) outcome = `→ ${swEv.agent.name}`;
+    else if (dmgEv) outcome = `(-${dmgEv.totalDamage}${dmgEv.typeMult > 1 ? ' 굉장!' : dmgEv.typeMult < 1 ? ' 별로' : ''})`;
+    else if (brkEv) outcome = '(방어막 차단)';
+    else if (missEv) outcome = '(빗나감)';
+    else if (act.kind === 'guard') outcome = '(방어 +25TK)';
+    else if (healEv) outcome = `(+${healEv.amount}HP)`;
+    else outcome = '(보조)';
+    return `${dot} <strong>${agentName}</strong> 【${act.name}】 ${outcome}`;
+  }
+
   _renderHud() {
     if (!this.battleState) return;
     const isMulti = this.gameMode === 'multi';
     document.getElementById('turnBadge').textContent = `TURN ${String(this.battleState.turn).padStart(2, '0')}`;
-    this._renderFighterHud('playerHud', this.battleState.fighters.player, isMulti ? '🔵 1P' : '내 에이전트', isMulti && this.activeSide === 'player' && !this.battleState.winner);
-    this._renderFighterHud('enemyHud', this.battleState.fighters.enemy, isMulti ? '🔴 2P' : (this.gameMode === 'tournament' && this.tourney.round === 4 ? '👑 FINAL BOSS' : '상대 AI'), isMulti && this.activeSide === 'enemy' && !this.battleState.winner);
+    const p = this.battleState.fighters.player;
+    const e = this.battleState.fighters.enemy;
+    const pMorning = this.battleState.turn === 1 && p.agent.passive.id === 'morning_brief';
+    const eMorning = this.battleState.turn === 1 && e.agent.passive.id === 'morning_brief';
+    const pSpd = getStat(p, 'spd');
+    const eSpd = getStat(e, 'spd');
+    const pFaster = pMorning ? !eMorning : eMorning ? false : pSpd > eSpd;
+    const eFaster = eMorning ? !pMorning : pMorning ? false : eSpd > pSpd;
+
+    this._renderFighterHud('playerHud', p, isMulti ? '🔵 1P' : '내 에이전트', isMulti && this.activeSide === 'player' && !this.battleState.winner, pFaster);
+    this._renderFighterHud('enemyHud', e, isMulti ? '🔴 2P' : (this.gameMode === 'tournament' && this.tourney.round === 4 ? '👑 FINAL BOSS' : '상대 AI'), isMulti && this.activeSide === 'enemy' && !this.battleState.winner, eFaster);
   }
 
-  _renderFighterHud(elId, f, sideLabel, isActiveTurn = false) {
+  _renderFighterHud(elId, f, sideLabel, isActiveTurn = false, isFaster = false) {
     const t = TYPES[f.agent.type];
     const hpPct = Math.max(0, Math.min(100, (f.hp / f.maxHp) * 100));
     const tkPct = Math.max(0, Math.min(100, (f.tk / f.maxTk) * 100));
     const hpColor = hpPct > 50 ? 'var(--hp-green)' : hpPct > 25 ? 'var(--hp-yellow)' : 'var(--hp-red)';
+    const curSpd = getStat(f, 'spd');
+    const spdStateCls = curSpd > f.baseSpd ? 'buffed' : curSpd < f.baseSpd ? 'debuffed' : '';
+    const spdBadge = `<span class="hud-spd ${isFaster ? 'faster' : ''} ${spdStateCls}" title="현재 스피드 (높을수록 선공)">${isFaster ? '⚡선공 ' : ''}SPD ${curSpd}</span>`;
 
     const badges = [];
     if (f.approval) badges.push(`<span class="st-badge" style="color:#38bdf8;border-color:#38bdf8;">🛡️ 승인 대기</span>`);
@@ -1365,6 +1524,7 @@ class GameApp {
 
     const el = document.getElementById(elId);
     el.classList.toggle('active-turn', isActiveTurn);
+    el.classList.toggle('acting-now', this.actingSide === f.side);
     const existingTrail = el.querySelector('.bar-trail');
     const prevPct = existingTrail ? existingTrail.dataset.hpPct : hpPct;
     const turnTag = isActiveTurn
@@ -1378,6 +1538,7 @@ class GameApp {
           <div class="hud-name-row">
             <span class="hud-name">${f.agent.name}</span>
             <span class="hud-type" style="background:${t.color}28;color:${t.color};">${t.icon} ${t.name}</span>
+            ${spdBadge}
             ${turnTag}
             ${ballsHtml}
           </div>
@@ -1444,7 +1605,9 @@ class GameApp {
           : isStab
             ? `<span class="eff-badge eff-stab">자속 1.15x</span>`
             : '';
-      const prioTag = isMulti && (s.priority || 0) >= 1 ? '<span class="eff-badge eff-super">2P 치명+15%</span>' : '';
+      const prioTag = (s.priority || 0) >= 1
+        ? `<span class="eff-badge eff-prio">${isMulti ? '⚡ 선제 · 치명+15%' : `⚡ 선제 +${s.priority}`}</span>`
+        : '';
       const powText = s.kind === 'support' ? '보조/버프' : `위력 ${s.power}${s.hits ? '×' + s.hits : ''}`;
       const ultReady = check.ok && s.intensity === 'ultimate' ? ' ult-ready' : '';
       return `
@@ -1506,6 +1669,7 @@ class GameApp {
   }
 
   async _showResult() {
+    this._hideActionCallout();
     const m = this.gameMode;
     const p1Won = this.battleState.winner === 'player';
     const p = this.battleState.fighters.player;

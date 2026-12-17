@@ -33,7 +33,7 @@
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v2.1</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v2.2</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
@@ -145,6 +145,16 @@
             <button class="util-btn danger" id="btnExitLobby">↩ 로비</button>
           </div>
           <div class="caption-bar" id="captionBar">결투를 준비하고 있습니다...</div>
+          <div class="last-action-strip hidden" id="lastActionStrip"></div>
+          <!-- Dedicated Action Callout Banner (Replaces caption cleanly while an action executes) -->
+          <div class="action-callout hidden" id="actionCallout">
+            <div class="ac-top">
+              <span class="ac-order" id="acOrder">1ST · ⚡ SPD 우위</span>
+              <span class="ac-actor" id="acActor">🔵 피클</span>
+            </div>
+            <div class="ac-skill" id="acSkill">📱 【가상 브라우저 러시】</div>
+            <div class="ac-result" id="acResult">스킬 시전 중...</div>
+          </div>
         </div>
 
         <!-- Enemy HUD (Top Right — matches center-right enemy 3D unit!) -->
@@ -162,7 +172,7 @@
           <div class="side-btn-row">
             <button class="guard-btn" id="btnGuard">
               <span class="guard-title">🛡️ 방어 &amp; 충전 <kbd class="kbd-hint">5</kbd></span>
-              <span class="guard-sub">피해 -40% · +25 TK</span>
+              <span class="guard-sub">선제 +2 · 피해 -40% · +25 TK</span>
             </button>
             <button class="switch-btn hidden" id="btnSwitch">
               <span class="guard-title">🔄 교체 <kbd class="kbd-hint">S</kbd></span>

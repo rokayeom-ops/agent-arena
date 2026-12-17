@@ -331,19 +331,62 @@ export function resolveAlternatingOrder(state) {
   return state.rng() < 0.5 ? ['player', 'enemy'] : ['enemy', 'player'];
 }
 
-export function resolveActionOrder(state, playerAction, enemyAction) {
+export function resolveActionOrderDetailed(state, playerAction, enemyAction) {
   const p = state.fighters.player;
   const e = state.fighters.enemy;
 
-  const pPrio = (playerAction.priority || 0) + (state.turn === 1 && p.agent.passive.id === 'morning_brief' ? 10 : 0);
-  const ePrio = (enemyAction.priority || 0) + (state.turn === 1 && e.agent.passive.id === 'morning_brief' ? 10 : 0);
+  const pMorning = state.turn === 1 && p.agent.passive.id === 'morning_brief';
+  const eMorning = state.turn === 1 && e.agent.passive.id === 'morning_brief';
+  const pBasePrio = playerAction.priority || 0;
+  const eBasePrio = enemyAction.priority || 0;
+  const pPrio = pBasePrio + (pMorning ? 10 : 0);
+  const ePrio = eBasePrio + (eMorning ? 10 : 0);
 
-  if (pPrio !== ePrio) return pPrio > ePrio ? ['player', 'enemy'] : ['enemy', 'player'];
+  const prioLabel = (act, morning) => {
+    if (morning) return '☀️ 모닝 브리핑 선공';
+    if (act.kind === 'switch') return '🔄 최우선 교체 (+3)';
+    if (act.kind === 'guard') return '🛡️ 선제 방어 (+2)';
+    if ((act.priority || 0) >= 1) return `⚡ 선제 스킬 (+${act.priority})`;
+    return '⚡ 우선도 우위';
+  };
+
+  if (pPrio !== ePrio) {
+    const first = pPrio > ePrio ? 'player' : 'enemy';
+    const second = first === 'player' ? 'enemy' : 'player';
+    const firstAct = first === 'player' ? playerAction : enemyAction;
+    const firstMorning = first === 'player' ? pMorning : eMorning;
+    return {
+      order: [first, second],
+      reasonFirst: prioLabel(firstAct, firstMorning),
+      reasonSecond: '후공 반격'
+    };
+  }
 
   const pSpd = getStat(p, 'spd');
   const eSpd = getStat(e, 'spd');
-  if (pSpd !== eSpd) return pSpd > eSpd ? ['player', 'enemy'] : ['enemy', 'player'];
-  return state.rng() < 0.5 ? ['player', 'enemy'] : ['enemy', 'player'];
+  if (pSpd !== eSpd) {
+    const first = pSpd > eSpd ? 'player' : 'enemy';
+    const second = first === 'player' ? 'enemy' : 'player';
+    const fast = Math.max(pSpd, eSpd);
+    const slow = Math.min(pSpd, eSpd);
+    return {
+      order: [first, second],
+      reasonFirst: `⚡ SPD 우위 (${fast} > ${slow})`,
+      reasonSecond: `후공 (SPD ${slow})`
+    };
+  }
+
+  const first = state.rng() < 0.5 ? 'player' : 'enemy';
+  const second = first === 'player' ? 'enemy' : 'player';
+  return {
+    order: [first, second],
+    reasonFirst: `🎲 동속 선공 (SPD ${pSpd})`,
+    reasonSecond: `후공 (동속 ${pSpd})`
+  };
+}
+
+export function resolveActionOrder(state, playerAction, enemyAction) {
+  return resolveActionOrderDetailed(state, playerAction, enemyAction).order;
 }
 
 export function executeSingleAction(state, side, rawAction, actedFirst = false) {
