@@ -41,6 +41,7 @@ class GameApp {
     this.playerTeamIds = ['02_pickle', '03_openai_dots', '14_claude_code'];
     this.enemyTeamIds = ['01_meta_muse', '07_grok_bot', '17_openclaw'];
     this.selectedTeamSlot = 0; // 0 | 1 | 2 target slot for direct 3vs3 editing
+    this.mobileDrawer = 'none'; // 'none' | 'roster' | 'detail'
 
     this.difficulty = 'normal';
     this.speedMult = 1;
@@ -142,6 +143,7 @@ class GameApp {
           this._closeTutorial();
         }
         if (!this.forcedSwitchPending) document.getElementById('switchModal').classList.add('hidden');
+        if (this.mobileDrawer !== 'none') this._setMobileDrawer('none');
         return;
       }
 
@@ -243,16 +245,66 @@ class GameApp {
       });
     });
 
-    // Mobile Lobby bottom sheet tabs
+    // Mobile Lobby Full-Height Drawer triggers & navigation
     document.querySelectorAll('#mobileLobbyTabs .ml-tab').forEach(btn => {
       btn.addEventListener('click', () => {
         audio.playClick();
         const tab = btn.dataset.mtab;
-        document.querySelectorAll('#mobileLobbyTabs .ml-tab').forEach(b => b.classList.toggle('active', b === btn));
-        const layout = document.getElementById('lobbyLayout');
-        layout.classList.toggle('mobile-tab-roster', tab === 'roster');
-        layout.classList.toggle('mobile-tab-detail', tab === 'detail');
+        this._setMobileDrawer(tab === 'detail' ? 'detail' : 'roster');
       });
+    });
+
+    document.getElementById('btnCloseRosterDrawer')?.addEventListener('click', () => {
+      audio.playClick();
+      this._setMobileDrawer('none');
+    });
+    document.getElementById('btnCloseDetailDrawer')?.addEventListener('click', () => {
+      audio.playClick();
+      this._setMobileDrawer('none');
+    });
+    document.getElementById('btnDetailDone')?.addEventListener('click', () => {
+      audio.playClick();
+      this._setMobileDrawer('none');
+    });
+    document.getElementById('btnRosterToDetail')?.addEventListener('click', () => {
+      audio.playClick();
+      this._setMobileDrawer('detail');
+    });
+    document.getElementById('btnDetailBackToRoster')?.addEventListener('click', () => {
+      audio.playClick();
+      this._setMobileDrawer('roster');
+    });
+    document.getElementById('btnDetailToRoster')?.addEventListener('click', () => {
+      audio.playClick();
+      this._setMobileDrawer('roster');
+    });
+    document.getElementById('btnRosterNextOrDone')?.addEventListener('click', () => {
+      audio.playClick();
+      if ((this.gameMode === 'single' || this.gameMode === 'multi') && this.pickSlot === 'player') {
+        this.pickSlot = 'enemy';
+        document.querySelectorAll('.pick-tab').forEach(b => b.classList.toggle('active', b.dataset.slot === 'enemy'));
+        this._renderLobby();
+      } else {
+        this._setMobileDrawer('none');
+      }
+    });
+
+    // Direct slot tap shortcut on mobile portrait matchup cards
+    document.getElementById('slotPlayer')?.addEventListener('click', () => {
+      if (!this._isMobilePortrait()) return;
+      audio.playClick();
+      this.pickSlot = 'player';
+      document.querySelectorAll('.pick-tab').forEach(b => b.classList.toggle('active', b.dataset.slot === 'player'));
+      this._renderLobby();
+      this._setMobileDrawer('roster');
+    });
+    document.getElementById('slotEnemy')?.addEventListener('click', () => {
+      if (!this._isMobilePortrait() || this.gameMode === 'tournament') return;
+      audio.playClick();
+      this.pickSlot = 'enemy';
+      document.querySelectorAll('.pick-tab').forEach(b => b.classList.toggle('active', b.dataset.slot === 'enemy'));
+      this._renderLobby();
+      this._setMobileDrawer('roster');
     });
 
     // Mobile Battle skill descriptions toggle
@@ -276,6 +328,7 @@ class GameApp {
         this.selectedTeamSlot = 0;
         document.querySelectorAll('.pick-tab').forEach(b => b.classList.toggle('active', b === btn));
         this._renderMatchupSlots();
+        this._renderMobileDrawerChrome();
       });
     });
 
@@ -576,6 +629,90 @@ class GameApp {
     });
   }
 
+  _isMobilePortrait() {
+    return window.innerWidth <= 860 && window.innerHeight > window.innerWidth;
+  }
+
+  _setMobileDrawer(mode = 'none') {
+    this.mobileDrawer = mode;
+    const layout = document.getElementById('lobbyLayout');
+    if (!layout) return;
+    layout.classList.toggle('mobile-drawer-roster', mode === 'roster');
+    layout.classList.toggle('mobile-drawer-detail', mode === 'detail');
+    this._renderMobileDrawerChrome();
+  }
+
+  _renderMobileDrawerChrome() {
+    const a = AGENT_MAP[this.previewAgentId] || AGENTS[0];
+    const t = TYPES[a.type];
+    const heroName = document.getElementById('mobileHeroName');
+    if (heroName) {
+      heroName.textContent = `${a.name} · ${t.icon} ${t.name} · ${a.role}`;
+    }
+
+    const headerSub = document.getElementById('rosterHeaderMatchup');
+    if (headerSub) {
+      if (this.gameMode === 'team3v3') {
+        const team = this.pickSlot === 'player' ? this.playerTeamIds : this.enemyTeamIds;
+        const sideLbl = this.pickSlot === 'player' ? '🔵 내 팀' : '🔴 상대 AI';
+        headerSub.textContent = `${sideLbl} ${this.selectedTeamSlot + 1}번 슬롯 편집 중 (${team.map(id => AGENT_MAP[id].name).join(' · ')})`;
+      } else if (this.gameMode === 'tournament') {
+        headerSub.textContent = `🏆 출전: ${AGENT_MAP[this.playerAgentId].name}`;
+      } else {
+        const pLbl = this.gameMode === 'multi' ? '1P' : '내 팀';
+        const eLbl = this.gameMode === 'multi' ? '2P' : '상대';
+        headerSub.textContent = `${pLbl} ${AGENT_MAP[this.playerAgentId].name} vs ${eLbl} ${AGENT_MAP[this.enemyAgentId].name}`;
+      }
+    }
+
+    const summary = document.getElementById('rosterFooterSummary');
+    if (summary) {
+      summary.textContent = `선택됨: ${a.name} (${t.icon} ${t.name}) · HP ${Math.round(a.stats.hp * 1.8)} · ATK ${a.stats.atk} · SPD ${a.stats.spd}`;
+    }
+
+    const nextBtn = document.getElementById('btnRosterNextOrDone');
+    if (nextBtn) {
+      if ((this.gameMode === 'single' || this.gameMode === 'multi') && this.pickSlot === 'player') {
+        nextBtn.textContent = this.gameMode === 'multi' ? '2. 🔴 2P 선택 ▶' : '2. 상대 AI 선택 ▶';
+      } else {
+        nextBtn.textContent = '✓ 선택 완료 · 3D 보기';
+      }
+    }
+
+    const bar3v3 = document.getElementById('roster3v3Bar');
+    if (bar3v3) {
+      if (this.gameMode !== 'team3v3') {
+        bar3v3.classList.add('hidden');
+      } else {
+        bar3v3.classList.remove('hidden');
+        const isAi = this.pickSlot === 'enemy';
+        const ids = isAi ? this.enemyTeamIds : this.playerTeamIds;
+        bar3v3.innerHTML = `
+          <span class="md3-label">${isAi ? '🔴 상대 슬롯 선택' : '🔵 내 팀 슬롯 선택'}</span>
+          <div class="md3-slots">
+            ${ids.map((id, i) => {
+              const ag = AGENT_MAP[id];
+              const sel = this.selectedTeamSlot === i ? (isAi ? 'selected-enemy' : 'selected') : '';
+              return `<button type="button" class="team-mini-slot ${sel}" data-md3-slot="${i}" title="${i + 1}번: ${ag.name}" aria-label="${i + 1}번 슬롯 ${ag.name}"><img src="${ag.img}" alt="${ag.name}" /><span class="slot-num">${i + 1}</span></button>`;
+            }).join('')}
+          </div>
+        `;
+        bar3v3.querySelectorAll('[data-md3-slot]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            audio.playClick();
+            this.selectedTeamSlot = Number(btn.dataset.md3Slot);
+            const targetId = (this.pickSlot === 'player' ? this.playerTeamIds : this.enemyTeamIds)[this.selectedTeamSlot];
+            if (targetId) {
+              this.previewAgentId = targetId;
+              this._showPreview(targetId);
+            }
+            this._renderLobby();
+          });
+        });
+      }
+    }
+  }
+
   async _showPreview(agentId) {
     const a = AGENT_MAP[agentId];
     if (!a) return;
@@ -635,6 +772,7 @@ class GameApp {
     this._renderRoster();
     this._renderDetail(AGENT_MAP[this.previewAgentId]);
     this._renderMatchupSlots();
+    this._renderMobileDrawerChrome();
   }
 
   _renderRoster() {
@@ -776,6 +914,7 @@ class GameApp {
               this._showPreview(targetId);
             }
             this._renderLobby();
+            if (this._isMobilePortrait()) this._setMobileDrawer('roster');
           });
         });
       };
@@ -867,6 +1006,7 @@ class GameApp {
     this.busy = true;
     this.forcedSwitchPending = false;
     this.actingSide = null;
+    this._setMobileDrawer('none');
     this._clearCutin();
     this._hideActionCallout();
     this._setLastActionSummary('');
@@ -1012,6 +1152,7 @@ class GameApp {
     this.tourney.active = false;
     this.forcedSwitchPending = false;
     this.actingSide = null;
+    this._setMobileDrawer('none');
     this._clearCutin();
     this._hideActionCallout();
     this._setLastActionSummary('');

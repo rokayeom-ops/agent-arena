@@ -509,10 +509,10 @@ export class Arena3D {
 
   _applyPreviewCamera() {
     if (this.isPortrait) {
-      // Lift character into upper 34% mobile stage window above bottom sheet
-      this.camPosTarget.set(0, 1.85, 5.2);
-      this.camLookTarget.set(0, -0.35, 0);
-      this.camFovTarget = 46;
+      // Frame the 3D character head-to-toe cleanly inside the unobstructed upper-center showcase window!
+      this.camPosTarget.set(0, 1.65, 6.2);
+      this.camLookTarget.set(0, 0.25, 0);
+      this.camFovTarget = 44;
     } else {
       this.camPosTarget.set(0, 1.75, 4.1);
       this.camLookTarget.set(0, 0.85, 0);

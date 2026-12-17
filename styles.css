@@ -1642,7 +1642,12 @@ input:focus-visible,
 
 .mobile-lobby-tabs,
 .mobile-only-btn,
-.sb-mobile-desc {
+.sb-mobile-desc,
+.mobile-drawer-head,
+.mobile-drawer-footer,
+.mobile-hero-bar,
+.mobile-drawer-3v3,
+.mode-short {
   display: none;
 }
 
@@ -1670,8 +1675,13 @@ input:focus-visible,
 }
 
 /* ==================== MOBILE PORTRAIT (<= 860px) ==================== */
+@keyframes drawerSlideUp {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
 @media (max-width: 860px) {
-  /* Lobby: Top 3D Stage + Segmented Sheet + Sticky Matchup Bar */
+  /* Lobby: Stage-First Unobstructed 3D Showcase + Full-Height Overlay Drawers */
   #lobbyScreen {
     padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
     gap: 6px;
@@ -1679,28 +1689,34 @@ input:focus-visible,
 
   .lobby-header {
     flex-wrap: wrap;
-    gap: 6px;
+    row-gap: 6px;
+    column-gap: 6px;
   }
   .brand-badge { display: none; }
-  .brand h1 { font-size: 18px; }
+  .brand h1 { font-size: 16px; letter-spacing: 0.04em; }
   .lobby-top-actions { gap: 4px; }
   .lobby-top-actions .ghost-btn {
-    padding: 5px 8px;
-    font-size: 11px;
+    padding: 4px 6.5px;
+    font-size: 10.5px;
+    white-space: nowrap;
   }
 
+  /* Slim 1-row 4-mode switcher to maximize 3D showcase height */
   .mode-switcher {
     order: 3;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 3px;
   }
   .mode-btn {
-    padding: 6px 6px;
+    padding: 6px 3px;
     font-size: 11.5px;
+    text-align: center;
   }
+  .mode-full { display: none; }
+  .mode-short { display: inline; }
   .kbd-hint { display: none; }
 
   .lobby-layout {
@@ -1712,128 +1728,310 @@ input:focus-visible,
     overflow: hidden;
   }
 
-  /* Order: 3D Stage -> Mobile Tabs -> Active Sheet -> Matchup Footer */
+  /* Default STAGE View: Open 3D Showcase -> Drawer Trigger Tabs -> Matchup & Start CTA */
   .lobby-stage-hud {
     order: 1;
-    flex: 0 0 21dvh;
-    min-height: 126px;
-    padding: 2px 0 4px;
-    justify-content: space-between;
+    flex: 1 1 auto;
+    min-height: 150px;
+    padding: 0 0 2px;
+    justify-content: flex-end;
+    gap: 6px;
   }
-  .preview-hint {
+  .preview-hint { display: none; }
+  .mobile-hero-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px;
+    padding: 4px 10px;
+    background: rgba(4, 10, 26, 0.72);
+    border: 1px solid rgba(0, 240, 255, 0.28);
+    clip-path: var(--chamfer-sm);
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+  .mhb-name {
+    font-size: 12px;
+    font-weight: 800;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mhb-hint {
     font-size: 10.5px;
-    padding: 3px 10px;
+    font-weight: 700;
+    color: #7dd3fc;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .motion-tester {
     gap: 5px;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .motion-tester .mini-btn {
-    padding: 5px 8px;
+    padding: 6px 4px;
     font-size: 11px;
+    min-height: 34px;
+    text-align: center;
   }
 
   .mobile-lobby-tabs {
     order: 2;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1.15fr 1fr;
     gap: 6px;
     pointer-events: auto;
     flex-shrink: 0;
   }
   .ml-tab {
-    padding: 7px 10px;
+    min-height: 42px;
+    padding: 8px 10px;
     clip-path: var(--chamfer-sm);
-    border: 1px solid rgba(0, 240, 255, 0.28);
-    background: rgba(8, 15, 32, 0.85);
-    color: var(--muted);
-    font-size: 12px;
+    border: 1.5px solid rgba(0, 240, 255, 0.55);
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.2), rgba(37, 99, 235, 0.36));
+    color: #ffffff;
+    font-size: 12.5px;
     font-weight: 800;
     cursor: pointer;
+    box-shadow: 0 0 14px rgba(0, 240, 255, 0.2);
   }
-  .ml-tab.active {
-    background: linear-gradient(135deg, rgba(0, 240, 255, 0.25), rgba(37, 99, 235, 0.45));
-    border-color: var(--cyber-cyan);
-    color: #fff;
+  .ml-tab[data-mtab="detail"] {
+    border-color: rgba(168, 85, 247, 0.55);
+    background: linear-gradient(135deg, rgba(168, 85, 247, 0.2), rgba(15, 23, 42, 0.85));
+    color: #e2e8f0;
+    box-shadow: none;
   }
 
+  /* Collapsed by default on Stage View! */
   .lobby-roster {
-    order: 3;
-    flex: 1;
-    min-height: 0;
-    padding: 8px 10px;
-  }
-  .pick-mode-tabs { margin-bottom: 6px; }
-  .pick-tab { padding: 7px 8px; font-size: 11.5px; }
-  .type-filters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 4px;
-    padding-right: 18px;
-    margin-bottom: 6px;
-    -webkit-overflow-scrolling: touch;
-    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
-    mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
-  }
-  .type-filters::-webkit-scrollbar { display: none; }
-  .tf-btn { flex-shrink: 0; font-size: 11px; padding: 4px 9px; }
-
-  .roster-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-rows: max-content;
-    align-content: start;
-    overflow-y: auto;
-    overflow-x: hidden;
-    min-height: 0;
-    gap: 6px;
-  }
-  .roster-item {
-    flex-direction: column;
-    text-align: center;
-    padding: 6px 4px;
-    gap: 4px;
-    min-height: 78px;
-    flex-shrink: 0;
-  }
-  .roster-thumb { width: 40px; height: 40px; }
-  .roster-info { width: 100%; }
-  .roster-name { font-size: 11px; }
-  .roster-type { font-size: 9.5px; }
-
-  .lobby-detail {
-    order: 4;
-    padding: 8px 10px;
-  }
-  .lobby-layout.mobile-tab-roster .lobby-detail {
-    flex: 0 0 auto;
-  }
-  .lobby-layout.mobile-tab-roster #agentDetailBox {
     display: none;
   }
-  .lobby-layout.mobile-tab-roster .matchup-box {
+
+  .lobby-detail {
+    order: 3;
+    flex: 0 0 auto;
+    padding: 8px 10px;
+  }
+  .lobby-detail #agentDetailBox {
+    display: none;
+  }
+  .lobby-detail .matchup-box {
     margin-top: 0;
     padding-top: 0;
     border-top: none;
   }
 
-  .lobby-layout.mobile-tab-detail .lobby-roster {
-    display: none !important;
+  .matchup-box { gap: 6px; }
+  .match-slot {
+    padding: 6px 7px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
   }
-  .lobby-layout.mobile-tab-detail .lobby-detail {
-    flex: 1;
-    min-height: 0;
+  .match-slot:active {
+    border-color: var(--cyber-cyan);
+    background: rgba(0, 240, 255, 0.14);
   }
-  .lobby-layout.mobile-tab-detail #agentDetailBox {
+  .match-slot img { width: 30px; height: 30px; }
+  .match-slot .ms-name { font-size: 11.5px; }
+  .start-btn { padding: 11px 14px; font-size: 14px; }
+
+  /* ===== FULL-HEIGHT ROSTER DRAWER (opens to top of screen like PC!) ===== */
+  .lobby-layout.mobile-drawer-roster .lobby-roster {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    width: 100%;
+    height: 100dvh;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    background: var(--scanline), rgba(4, 8, 22, 0.97);
+    border: none;
+    border-top: 2px solid var(--cyber-cyan);
+    clip-path: none;
+    backdrop-filter: blur(18px);
+    animation: drawerSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .lobby-layout.mobile-drawer-roster .lobby-roster .mobile-drawer-head,
+  .lobby-layout.mobile-drawer-roster .lobby-roster .mobile-drawer-footer {
+    display: flex;
+  }
+  .lobby-layout.mobile-drawer-roster .lobby-roster .mobile-drawer-3v3:not(.hidden) {
+    display: flex;
+  }
+
+  /* ===== FULL-HEIGHT DETAIL DRAWER (opens to top of screen!) ===== */
+  .lobby-layout.mobile-drawer-detail .lobby-detail {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    width: 100%;
+    height: 100dvh;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    background: var(--scanline), rgba(4, 8, 22, 0.97);
+    border: none;
+    border-top: 2px solid var(--cyber-violet);
+    clip-path: none;
+    backdrop-filter: blur(18px);
+    animation: drawerSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .lobby-layout.mobile-drawer-detail .lobby-detail .mobile-drawer-head,
+  .lobby-layout.mobile-drawer-detail .lobby-detail .mobile-drawer-footer {
+    display: flex;
+  }
+  .lobby-layout.mobile-drawer-detail .lobby-detail #agentDetailBox {
     display: block;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    padding-right: 2px;
+  }
+  .lobby-layout.mobile-drawer-detail .lobby-detail .matchup-box {
+    display: none;
   }
 
-  .matchup-box { gap: 6px; }
-  .match-slot { padding: 5px 6px; }
-  .match-slot img { width: 28px; height: 28px; }
-  .match-slot .ms-name { font-size: 11.5px; }
-  .start-btn { padding: 11px 14px; font-size: 14px; }
+  /* Drawer Shared Header & Footer */
+  .mobile-drawer-head {
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid rgba(0, 240, 255, 0.22);
+    flex-shrink: 0;
+  }
+  .mdh-title-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .mdh-title {
+    font-size: 14.5px;
+    font-weight: 900;
+    color: #f8fafc;
+    white-space: nowrap;
+  }
+  .mdh-sub {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #7dd3fc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mdh-close, .mdh-back {
+    min-height: 36px !important;
+    padding: 6px 12px !important;
+    font-size: 12px !important;
+    flex: 0 0 auto !important;
+  }
+  .mdh-close {
+    border-color: var(--cyber-cyan);
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(37, 99, 235, 0.45));
+    color: #fff;
+  }
+
+  .mobile-drawer-3v3 {
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    margin-bottom: 7px;
+    background: rgba(14, 26, 52, 0.8);
+    border: 1px solid rgba(0, 240, 255, 0.25);
+    clip-path: var(--chamfer-sm);
+    flex-shrink: 0;
+  }
+  .mobile-drawer-3v3 .md3-label {
+    font-size: 11px;
+    font-weight: 800;
+    color: #a5f3fc;
+  }
+  .mobile-drawer-3v3 .md3-slots {
+    display: flex;
+    gap: 6px;
+  }
+
+  .pick-mode-tabs { margin-bottom: 7px; flex-shrink: 0; }
+  .pick-tab { padding: 8px 8px; font-size: 12px; }
+
+  /* Full 2-row wrap type filters inside Full-Height Drawer -> ZERO right-edge clipping! */
+  .type-filters {
+    display: flex;
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 5px;
+    padding: 0;
+    margin-bottom: 8px;
+    -webkit-mask-image: none;
+    mask-image: none;
+    flex-shrink: 0;
+  }
+  .tf-btn { flex-shrink: 0; font-size: 11px; padding: 5px 9px; }
+
+  .roster-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow-y: auto;
+    overflow-x: hidden;
+    gap: 7px;
+    padding-bottom: 6px;
+  }
+  .roster-item {
+    flex-direction: column;
+    text-align: center;
+    padding: 7px 4px;
+    gap: 4px;
+    min-height: 82px;
+    flex-shrink: 0;
+  }
+  .roster-thumb { width: 42px; height: 42px; }
+  .roster-info { width: 100%; }
+  .roster-name { font-size: 11.5px; }
+  .roster-type { font-size: 10px; }
+
+  .mobile-drawer-footer {
+    flex-direction: column;
+    gap: 7px;
+    padding-top: 8px;
+    margin-top: 6px;
+    border-top: 1px solid rgba(0, 240, 255, 0.25);
+    flex-shrink: 0;
+  }
+  .mdf-summary {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #cbd5e1;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mdf-actions {
+    display: grid;
+    grid-template-columns: 0.9fr 1.35fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .mdf-actions .ghost-btn {
+    min-height: 42px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+  }
+  .mdf-primary {
+    min-height: 42px;
+    padding: 8px 12px !important;
+    font-size: 13px !important;
+  }
 
   /* Battle Screen: Compact 2-Column Top HUD + Center 3D + Thumb Dock */
   #battleScreen {
@@ -1977,6 +2175,8 @@ input:focus-visible,
     padding: 3px;
   }
   .mode-btn { padding: 4px 7px; font-size: 10.5px; }
+  .mode-full { display: inline; }
+  .mode-short { display: none; }
   .lobby-top-actions { gap: 4px; }
   .lobby-top-actions .ghost-btn { padding: 4px 7px; font-size: 10.5px; white-space: nowrap; }
   .lobby-layout {
@@ -1988,16 +2188,42 @@ input:focus-visible,
     order: 0 !important;
     min-width: 0;
     overflow: hidden;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    height: auto !important;
+    z-index: auto !important;
+    animation: none !important;
   }
+  .lobby-roster {
+    display: flex !important;
+    flex-direction: column;
+    background: var(--scanline), var(--panel) !important;
+    border: 1px solid var(--border) !important;
+    clip-path: var(--chamfer-lg) !important;
+  }
+  .lobby-detail {
+    display: flex !important;
+    flex-direction: column;
+    background: var(--scanline), var(--panel) !important;
+    border: 1px solid var(--border) !important;
+    clip-path: var(--chamfer-lg) !important;
+  }
+  .lobby-detail #agentDetailBox { display: block !important; flex: 1; min-height: 0; overflow-y: auto; }
+  .lobby-detail .matchup-box { display: flex !important; }
   .lobby-stage-hud {
     flex: initial;
     min-height: 0;
     padding: 4px 0;
+    justify-content: space-between;
   }
+  .preview-hint { display: inline-flex; font-size: 10px; padding: 3px 8px; }
+  .mobile-hero-bar,
+  .mobile-drawer-head,
+  .mobile-drawer-footer,
+  .mobile-drawer-3v3,
   .mobile-lobby-tabs { display: none !important; }
-  .lobby-layout.mobile-tab-roster #agentDetailBox,
-  .lobby-layout.mobile-tab-detail .lobby-roster { display: flex !important; flex-direction: column; }
-  .lobby-layout.mobile-tab-roster .lobby-detail { flex: 1; min-height: 0; }
+  .motion-tester { display: flex; width: auto; }
   .lobby-roster, .lobby-detail { padding: 7px 8px; }
   .type-filters {
     flex-wrap: nowrap;

@@ -33,14 +33,14 @@
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v2.5</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v2.6</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
-          <button class="mode-btn active" data-mode="single">🤖 싱글 1vs1</button>
-          <button class="mode-btn" data-mode="multi">👥 로컬 2P</button>
-          <button class="mode-btn" data-mode="tournament">🏆 5연승 토너먼트</button>
-          <button class="mode-btn" data-mode="team3v3">🔥 3vs3 팀전</button>
+          <button class="mode-btn active" data-mode="single"><span class="mode-full">🤖 싱글 1vs1</span><span class="mode-short">🤖 1vs1</span></button>
+          <button class="mode-btn" data-mode="multi"><span class="mode-full">👥 로컬 2P</span><span class="mode-short">👥 2P</span></button>
+          <button class="mode-btn" data-mode="tournament"><span class="mode-full">🏆 5연승 토너먼트</span><span class="mode-short">🏆 토너</span></button>
+          <button class="mode-btn" data-mode="team3v3"><span class="mode-full">🔥 3vs3 팀전</span><span class="mode-short">🔥 3v3</span></button>
         </div>
         <div class="lobby-top-actions">
           <button class="ghost-btn" id="btnTutorialLobby">📖 가이드</button>
@@ -50,19 +50,27 @@
         </div>
       </header>
 
-      <div class="lobby-layout mobile-tab-roster" id="lobbyLayout">
-        <!-- Mobile-only bottom sheet tab switcher -->
+      <div class="lobby-layout" id="lobbyLayout">
+        <!-- Mobile-only full-height drawer triggers -->
         <div class="mobile-lobby-tabs" id="mobileLobbyTabs">
-          <button class="ml-tab active" data-mtab="roster">🧩 에이전트 선택 (20)</button>
-          <button class="ml-tab" data-mtab="detail">📋 스탯 · 스킬 상세</button>
+          <button type="button" class="ml-tab" data-mtab="roster">🧩 에이전트 선택 (20) ▲</button>
+          <button type="button" class="ml-tab" data-mtab="detail">📋 스탯 · 스킬 상세 ▲</button>
         </div>
 
-        <!-- Left: 20 Agent Selector Grid -->
-        <aside class="lobby-roster">
+        <!-- Left: 20 Agent Selector Grid (Full-Height Drawer on Mobile Portrait) -->
+        <aside class="lobby-roster" id="lobbyRosterPanel" aria-label="에이전트 선택 목록">
+          <div class="mobile-drawer-head">
+            <div class="mdh-title-wrap">
+              <span class="mdh-title">🧩 에이전트 선택 (20)</span>
+              <span class="mdh-sub" id="rosterHeaderMatchup"></span>
+            </div>
+            <button type="button" class="util-btn mdh-close" id="btnCloseRosterDrawer" aria-label="에이전트 목록 닫기">✓ 완료 · 3D</button>
+          </div>
           <div class="pick-mode-tabs" id="pickModeTabs">
             <button class="pick-tab active" id="tabSlotPlayer" data-slot="player">1. 내 에이전트 선택</button>
             <button class="pick-tab" id="tabSlotEnemy" data-slot="enemy">2. 상대 AI 선택</button>
           </div>
+          <div class="mobile-drawer-3v3 hidden" id="roster3v3Bar"></div>
           <div class="type-filters" id="typeFilters">
             <button class="tf-btn active" data-type="ALL">전체 (20)</button>
             <button class="tf-btn" data-type="LIFE">📱 라이프</button>
@@ -72,11 +80,22 @@
             <button class="tf-btn" data-type="LOCAL">🛡️ 온디바이스</button>
           </div>
           <div class="roster-grid" id="rosterGrid"></div>
+          <div class="mobile-drawer-footer">
+            <div class="mdf-summary" id="rosterFooterSummary"></div>
+            <div class="mdf-actions">
+              <button type="button" class="ghost-btn" id="btnRosterToDetail">📋 스탯·스킬</button>
+              <button type="button" class="start-btn mdf-primary" id="btnRosterNextOrDone">2. 상대 AI 선택 ▶</button>
+            </div>
+          </div>
         </aside>
 
         <!-- Center: Interactive 3D Preview Hint & Motion Tester -->
         <div class="lobby-stage-hud">
           <div class="preview-hint">🖱️ 드래그하여 입체 3D 캐릭터 360° 회전</div>
+          <div class="mobile-hero-bar" id="mobileHeroBar">
+            <div class="mhb-name" id="mobileHeroName">피클 · 📱 라이프</div>
+            <div class="mhb-hint">👆 좌우 드래그 360°</div>
+          </div>
           <div class="motion-tester">
             <button class="mini-btn" data-motion="attack">⚔️ 공격</button>
             <button class="mini-btn" data-motion="cast">✨ 시전</button>
@@ -85,9 +104,20 @@
           </div>
         </div>
 
-        <!-- Right: Selected Agent Detail + Match Setup -->
-        <aside class="lobby-detail">
+        <!-- Right: Selected Agent Detail + Match Setup (Full-Height Detail Drawer on Mobile Portrait) -->
+        <aside class="lobby-detail" id="lobbyDetailPanel">
+          <div class="mobile-drawer-head">
+            <button type="button" class="util-btn mdh-back" id="btnDetailBackToRoster">◀ 목록</button>
+            <span class="mdh-title">📋 에이전트 상세</span>
+            <button type="button" class="util-btn mdh-close" id="btnCloseDetailDrawer" aria-label="상세 창 닫기">✕ 3D 보기</button>
+          </div>
           <div id="agentDetailBox"></div>
+          <div class="mobile-drawer-footer">
+            <div class="mdf-actions">
+              <button type="button" class="ghost-btn" id="btnDetailToRoster">🧩 다른 에이전트</button>
+              <button type="button" class="start-btn mdf-primary" id="btnDetailDone">✓ 3D 스테이지로</button>
+            </div>
+          </div>
 
           <div class="matchup-box">
             <div class="matchup-row" id="matchupSingleRow">
