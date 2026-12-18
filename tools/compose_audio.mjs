@@ -697,7 +697,7 @@ function renderBgmDefeat() {
   writeWav(path.join(bgmDir, 'bgm_defeat.wav'), buf, 0.80);
 }
 
-// ==================== 19 STUDIO SFX RENDERERS (44.1kHz Stereo) ====================
+// ==================== 20 STUDIO SFX RENDERERS (44.1kHz Stereo) ====================
 function renderAllSfx() {
   const sr = 44100;
 
@@ -963,6 +963,85 @@ function renderAllSfx() {
     applyStereoSpace(b, { delayMix: 0.14, reverbMix: 0.3 });
     writeWav(path.join(sfxDir, 'sfx_ko.wav'), b, 0.94);
   }
+
+  // 20. sfx_synergy (3vs3 Team Protocol Resonance: Ascending Fifth/Ninth Shimmer + Sub Swell)
+  {
+    const dur = 0.72;
+    const b = createStereoBuffer(dur, sr);
+
+    // Warm sub-bass swell (D2 -> A2 fifth resonance)
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+      const swell = Math.sin(Math.min(1, t / 0.22) * (Math.PI / 2)) * Math.exp(-Math.max(0, t - 0.18) * 4.2);
+      const sub = (Math.sin(2 * Math.PI * 73.42 * t) * 0.75 + Math.sin(2 * Math.PI * 110.0 * t) * 0.28) * swell * 0.52;
+      addSample(b, i, sub, sub);
+    }
+
+    // Ascending cyber synth fifth/ninth arpeggio (D4, A4, D5, E5, A5, E6)
+    const arpNotes = [62, 69, 74, 76, 81, 88];
+    arpNotes.forEach((n, idx) => {
+      const t0 = idx * 0.048;
+      const pan = -0.62 + (idx / (arpNotes.length - 1)) * 1.24;
+      addSynthNote(b, t0, 0.22, n, {
+        vol: 0.18,
+        pan,
+        voices: 3,
+        detuneCents: 12,
+        wave: 'saw',
+        attack: 0.008,
+        decay: 0.10,
+        sustain: 0.45,
+        release: 0.22,
+        cutoffStart: 6200,
+        cutoffEnd: 2200
+      });
+      // Pure crystalline shimmer harmonic layer
+      addSynthNote(b, t0 + 0.006, 0.18, n + 12, {
+        vol: 0.09,
+        pan: -pan * 0.7,
+        voices: 2,
+        detuneCents: 8,
+        wave: 'tri',
+        attack: 0.006,
+        decay: 0.08,
+        sustain: 0.28,
+        release: 0.20,
+        cutoffStart: 7200,
+        cutoffEnd: 3200
+      });
+    });
+
+    // Warm resonant chord sustain swell at apex
+    for (const n of [62, 69, 76, 81]) {
+      addSynthNote(b, 0.22, 0.26, n, {
+        vol: 0.085,
+        voices: 3,
+        detuneCents: 14,
+        wave: 'tri',
+        attack: 0.04,
+        decay: 0.12,
+        sustain: 0.40,
+        release: 0.20,
+        cutoffStart: 4200,
+        cutoffEnd: 1800
+      });
+    }
+
+    applyStereoSpace(b, { delaySec: 0.11, delayMix: 0.20, reverbMix: 0.30 });
+
+    // Smooth tail fade on the final 35ms to prevent end-of-buffer clicks
+    const fadeSamples = Math.floor(0.035 * sr);
+    for (let i = 0; i < fadeSamples; i++) {
+      const idx = b.length - fadeSamples + i;
+      if (idx >= 0) {
+        const g = 1 - (i + 1) / fadeSamples;
+        b.L[idx] *= g;
+        b.R[idx] *= g;
+      }
+    }
+
+    writeWav(path.join(sfxDir, 'sfx_synergy.wav'), b, 0.88);
+  }
 }
 
 console.log('Composing & rendering AGENT ARENA soundtrack and SFX...');
@@ -972,4 +1051,4 @@ renderBgmPinch();
 renderBgmVictory();
 renderBgmDefeat();
 renderAllSfx();
-console.log('Done! All 24 WAV audio assets generated cleanly.');
+console.log('Done! All 25 WAV audio assets generated cleanly.');

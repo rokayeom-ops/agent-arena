@@ -627,6 +627,17 @@ export class Arena3D {
     this.vfxSpeedMult = Math.max(0.5, Number(mult) || 1);
   }
 
+  playTeamSynergyVfx(side, colorHex, glowHex) {
+    const unit = this.units?.[side];
+    const pos = unit
+      ? this.getSocketWorldPos(side, 'center')
+      : (this.positions?.[side]?.clone().setY(0.82) || new THREE.Vector3(0, 0.82, 0));
+    if (unit && typeof unit.playMotion === 'function') {
+      unit.playMotion('cast', 0.52);
+    }
+    return this.vfx.playTeamSynergyVfx(pos, colorHex, glowHex, this.vfxSpeedMult || 1.0);
+  }
+
   setCameraPreset(preset, side = 'player') {
     this.lastPreset = preset;
     this.lastPresetSide = side;

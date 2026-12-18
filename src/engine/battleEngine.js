@@ -1,6 +1,7 @@
 import { getTypeMultiplier, STATUSES } from '../data/types.js';
 import { AGENT_MAP } from '../data/agents.js';
 import { josa } from '../data/korean.js';
+import { evaluateTeamSynergies, aggregateSynergyBonuses } from '../data/synergies.js';
 
 export const GUARD_ACTION = {
   id: '__guard__',
@@ -57,10 +58,22 @@ export function createFighter(agentId, side) {
       ghAsyncUsed: false,
       ghTagGiftCount: 0
     },
+    synergyBonuses: {
+      atkPct: 0,
+      defPct: 0,
+      spdPct: 0,
+      skillPowerPct: 0,
+      critBonus: 0,
+      tkCostReduce: 0,
+      openingTk: 0,
+      openingApprovalLead: false,
+      statusResist: 0
+    },
     telemetry: {
       totalDamageDealt: 0,
       maxSingleHit: 0,
       crits: 0,
+      kos: 0,
       tkSpent: 0,
       skillsUsed: 0
     }
@@ -80,7 +93,8 @@ export function createBattleState(playerAgentId, enemyAgentId, opts = {}) {
     teams: { player: [p], enemy: [e] },
     activeIdx: { player: 0, enemy: 0 },
     fighters: { player: p, enemy: e },
-    sidePendingHits: { player: [], enemy: [] }
+    sidePendingHits: { player: [], enemy: [] },
+    synergies: { player: [], enemy: [] }
   };
 }
 
@@ -88,6 +102,12 @@ export function createTeamBattleState(playerIds, enemyIds, opts = {}) {
   const rng = opts.rng || Math.random;
   const pTeam = playerIds.map(id => createFighter(id, 'player'));
   const eTeam = enemyIds.map(id => createFighter(id, 'enemy'));
+  const pSyns = evaluateTeamSynergies(playerIds);
+  const eSyns = evaluateTeamSynergies(enemyIds);
+  const pBonus = aggregateSynergyBonuses(pSyns);
+  const eBonus = aggregateSynergyBonuses(eSyns);
+  for (const f of pTeam) f.synergyBonuses = { ...pBonus };
+  for (const f of eTeam) f.synergyBonuses = { ...eBonus };
   return {
     turn: 1,
     winner: null,
@@ -97,7 +117,9 @@ export function createTeamBattleState(playerIds, enemyIds, opts = {}) {
     teams: { player: pTeam, enemy: eTeam },
     activeIdx: { player: 0, enemy: 0 },
     fighters: { player: pTeam[0], enemy: eTeam[0] },
-    sidePendingHits: { player: [], enemy: [] }
+    sidePendingHits: { player: [], enemy: [] },
+    synergies: { player: pSyns, enemy: eSyns },
+    synergiesApplied: false
   };
 }
 
@@ -177,6 +199,9 @@ export function getEffectiveSkillCost(fighter, skill) {
   if (cost > 0) {
     if (fighter.agent.passive.id === 'native_api') cost = Math.max(0, cost - 5);
     if (fighter.agent.passive.id === 'moa_fusion') cost += 5;
+    if (cost > 0 && fighter.synergyBonuses?.tkCostReduce > 0) {
+      cost = Math.max(0, cost - fighter.synergyBonuses.tkCostReduce);
+    }
   }
   return cost;
 }
@@ -204,7 +229,9 @@ export function getStat(fighter, stat) {
   for (const m of fighter.modTimers) {
     if (m.stat === stat) pct += m.val;
   }
-  if (stat === 'atk') pct += fighter.devinAtkBonus + (fighter.tourneyAtkBonus || 0);
+  if (stat === 'atk') pct += fighter.devinAtkBonus + (fighter.tourneyAtkBonus || 0) + (fighter.synergyBonuses?.atkPct || 0);
+  if (stat === 'def') pct += (fighter.synergyBonuses?.defPct || 0);
+  if (stat === 'spd') pct += (fighter.synergyBonuses?.spdPct || 0);
   if (stat === 'spd' && fighter.debuff?.id === 'RATE_LIMIT') pct -= 35;
   pct = clamp(pct, -50, 80);
   return Math.max(10, Math.round(base * (1 + pct / 100)));
@@ -212,6 +239,29 @@ export function getStat(fighter, stat) {
 
 export function applyOpeningPassives(state) {
   const events = [];
+  if (state.isTeam3v3 && !state.synergiesApplied) {
+    state.synergiesApplied = true;
+    for (const side of ['player', 'enemy']) {
+      const activeSyns = state.synergies?.[side] || [];
+      for (const syn of activeSyns) {
+        if (syn.effects?.openingTk > 0) {
+          for (const tf of state.teams[side]) {
+            tf.tk = Math.min(tf.maxTk, tf.tk + syn.effects.openingTk);
+          }
+        }
+        if (syn.effects?.openingApprovalLead && state.teams[side]?.[0]) {
+          state.teams[side][0].approval = true;
+        }
+        events.push({
+          type: 'SYNERGY_TRIGGER',
+          side,
+          synergy: syn,
+          matchedIds: syn.matchedIds,
+          message: `🔗 ${side === 'player' ? '내 팀' : '상대 팀'} 시너지 [${syn.icon} ${syn.name}] 발동! (${syn.effectText})`
+        });
+      }
+    }
+  }
   for (const side of ['player', 'enemy']) {
     const f = state.fighters[side];
     const opp = state.fighters[side === 'player' ? 'enemy' : 'player'];
@@ -247,6 +297,7 @@ function tryApplyDebuff(state, target, debuffId, chance, events) {
   }
   let effChance = chance;
   if (target.agent.passive.id === 'private_cloud') effChance *= 0.65;
+  if (target.synergyBonuses?.statusResist > 0) effChance *= (1 - target.synergyBonuses.statusResist);
   if (state.rng() > effChance) return;
 
   if (target.agent.passive.id === 'muse_vm' && !target.flags.museVmUsed) {
@@ -626,6 +677,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   if (actor.agent.passive.id === 'moa_fusion') basePower *= 1.12;
   if (actor.agent.passive.id === 'wide_research' && (hits > 1 || actor.nextBoost > 1.0)) basePower *= 1.15;
   if (actor.agent.passive.id === 'citation_shield' && !targetHasBuff) basePower *= 1.09;
+  if (actor.synergyBonuses?.skillPowerPct > 0) basePower *= (1 + actor.synergyBonuses.skillPowerPct / 100);
 
   basePower *= actor.nextBoost;
   actor.nextBoost = 1.0;
@@ -640,7 +692,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
     defStat = Math.max(10, Math.round(defStat * 0.89));
   }
 
-  let critChance = 0.08 + (fx.bonusCrit || 0) + (actor.critBuff.turns > 0 ? actor.critBuff.val : 0);
+  let critChance = 0.08 + (fx.bonusCrit || 0) + (actor.critBuff.turns > 0 ? actor.critBuff.val : 0) + (actor.synergyBonuses?.critBonus || 0);
   if (actor.agent.passive.id === 'parallel_container' && actedFirst) critChance += 0.20;
   // P1: Priority +1 skills gain +15% Crit bonus in 2P Alternating Mode!
   if (state.isAlternating2P && (action.priority || 0) >= 1) critChance += 0.15;
@@ -780,6 +832,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   }
 
   if (target.hp <= 0) {
+    if (!target.faintEmitted) actor.telemetry.kos += 1;
     checkFaintOrWin(state, oppSide, events);
   }
   if (!state.winner && actor.hp <= 0) {
@@ -826,6 +879,7 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
           f.hp = Math.max(0, f.hp - dmg);
           f.lastHitType = ph.type;
           if (src) src.telemetry.totalDamageDealt += dmg;
+          if (f.hp <= 0 && !f.faintEmitted && src) src.telemetry.kos += 1;
           events.push({
             type: 'DELAYED_DAMAGE',
             side,

@@ -28,7 +28,8 @@ const SFX_FILES = {
   crit: './assets/audio/sfx/sfx_crit.wav',
   buff_heal: './assets/audio/sfx/sfx_buff_heal.wav',
   debuff_glitch: './assets/audio/sfx/sfx_debuff_glitch.wav',
-  ko: './assets/audio/sfx/sfx_ko.wav'
+  ko: './assets/audio/sfx/sfx_ko.wav',
+  synergy: './assets/audio/sfx/sfx_synergy.wav'
 };
 
 class GameAudioEngine {
@@ -384,6 +385,12 @@ class GameAudioEngine {
 
   playBuff() {
     this._playSfx('buff_heal', { vol: 0.82 });
+  }
+
+  playSynergy() {
+    if (this.muted) return;
+    this.duckBgm(0.58, 0.45, 0.30);
+    this._playSfx('synergy', { vol: 0.90 });
   }
 
   playDebuff() {

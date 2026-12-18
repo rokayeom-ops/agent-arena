@@ -59,6 +59,155 @@ export class VfxSystem {
     this._spawnBurst(pos, colorHex, 34, 5.5, 0.13, 1.0);
   }
 
+  playTeamSynergyVfx(centerPos, colorHex, glowHex, speedScale = 1.0) {
+    const coreCol = colorHex ?? 0x00f0ff;
+    const glowCol = glowHex ?? 0xa7f3d0;
+    const safeSpeed = Math.max(0.25, Number(speedScale) || 1.0);
+    const durScale = 1 / safeSpeed;
+    const dur = 0.85 * durScale;
+    const origin = centerPos ? centerPos.clone() : new THREE.Vector3(0, 0.82, 0);
+
+    const g = new THREE.Group();
+    g.position.copy(origin);
+
+    // 1. 3-node orbiting prism constellation
+    const nodes = [];
+    const nodePositions = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (let i = 0; i < 3; i++) {
+      const mat = neonMat(i === 1 ? glowCol : coreCol, 2.5);
+      mat.transparent = true;
+      mat.opacity = 1.0;
+      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), mat);
+      g.add(mesh);
+      nodes.push({ mesh, mat, baseAngle: (i * Math.PI * 2) / 3 });
+    }
+
+    // 2. 3 neon link beams connecting the 3 nodes into a constellation triangle
+    const beams = [];
+    for (let i = 0; i < 3; i++) {
+      const mat = neonMat(glowCol, 2.4);
+      mat.transparent = true;
+      mat.opacity = 0.92;
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1, 8), mat);
+      g.add(mesh);
+      beams.push({ mesh, mat });
+    }
+
+    // 3. 2 expanding floor resonance TorusGeometry rings (anchored at deck floor y ~ 0.05 in world space)
+    const floorY = 0.05 - origin.y;
+    const ringMat1 = neonMat(coreCol, 2.4);
+    ringMat1.transparent = true;
+    ringMat1.opacity = 0.95;
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.045, 10, 36), ringMat1);
+    ring1.rotation.x = Math.PI / 2;
+    ring1.position.set(0, floorY, 0);
+    g.add(ring1);
+
+    const ringMat2 = neonMat(glowCol, 2.3);
+    ringMat2.transparent = true;
+    ringMat2.opacity = 0.9;
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.035, 10, 36), ringMat2);
+    ring2.rotation.x = Math.PI / 2;
+    ring2.position.set(0, floorY + 0.015, 0);
+    ring2.visible = false;
+    g.add(ring2);
+
+    // 4. Vertical protocol surge pillar
+    const pillarMat = new THREE.MeshBasicMaterial({
+      color: coreCol,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.36, 3.8, 24, 1, true), pillarMat);
+    pillar.position.set(0, 1.9 - origin.y, 0);
+    g.add(pillar);
+
+    // 5. Central convergence core flash
+    const apexMat = neonMat(glowCol, 2.8);
+    apexMat.transparent = true;
+    apexMat.opacity = 0;
+    const apexCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 1), apexMat);
+    g.add(apexCore);
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const tmpDir = new THREE.Vector3();
+    let bursted = false;
+
+    this._addEffect(g, dur, (p) => {
+      // Orbit & converge 3 prism nodes into centerPos (local 0,0,0)
+      const convT = Math.min(1, p / 0.78);
+      const radius = p < 0.78
+        ? THREE.MathUtils.lerp(1.55, 0.14, convT * convT)
+        : THREE.MathUtils.lerp(0.14, 0.02, (p - 0.78) / 0.22);
+      const spin = p * Math.PI * 3.2;
+
+      for (let i = 0; i < 3; i++) {
+        const a = nodes[i].baseAngle + spin;
+        const yOff = (1 - convT) * 0.55 + Math.sin(a * 2 + i) * 0.14 * (1 - convT);
+        const pos = nodePositions[i];
+        pos.set(Math.cos(a) * radius, yOff, Math.sin(a) * radius);
+        nodes[i].mesh.position.copy(pos);
+        nodes[i].mesh.rotation.y = a * 1.5;
+        nodes[i].mesh.rotation.x = p * Math.PI * 2.5;
+        const nodeScale = p < 0.78 ? 0.85 + Math.sin(p * Math.PI) * 0.35 : Math.max(0.01, 1 - (p - 0.78) / 0.22);
+        nodes[i].mesh.scale.setScalar(nodeScale);
+        nodes[i].mat.opacity = p < 0.82 ? 1.0 : Math.max(0, 1 - (p - 0.82) / 0.18);
+      }
+
+      // Connect the 3 prism nodes with neon link beams
+      for (let i = 0; i < 3; i++) {
+        const a = nodePositions[i];
+        const b = nodePositions[(i + 1) % 3];
+        const beam = beams[i];
+        tmpDir.subVectors(b, a);
+        const len = tmpDir.length();
+        if (len > 0.005 && p < 0.92) {
+          beam.mesh.visible = true;
+          beam.mesh.position.addVectors(a, b).multiplyScalar(0.5);
+          const thick = Math.max(0.2, 1 - p * 0.55);
+          beam.mesh.scale.set(thick, len, thick);
+          beam.mesh.quaternion.setFromUnitVectors(upVec, tmpDir.divideScalar(len));
+          beam.mat.opacity = 0.92 * (1 - Math.max(0, (p - 0.65) / 0.35));
+        } else {
+          beam.mesh.visible = false;
+        }
+      }
+
+      // Expanding floor resonance rings
+      ring1.scale.setScalar(0.4 + p * 3.6);
+      ringMat1.opacity = 0.95 * (1 - p);
+
+      if (p >= 0.14) {
+        const lp2 = Math.min(1, (p - 0.14) / 0.86);
+        ring2.visible = true;
+        ring2.scale.setScalar(0.35 + lp2 * 4.1);
+        ringMat2.opacity = 0.9 * (1 - lp2);
+      }
+
+      // Vertical protocol surge pillar
+      const pillarXZ = 0.35 + Math.sin(p * Math.PI) * 0.95;
+      pillar.scale.set(pillarXZ, 0.6 + p * 0.55, pillarXZ);
+      pillar.rotation.y = p * Math.PI * 1.5;
+      pillarMat.opacity = 0.46 * Math.sin(p * Math.PI);
+
+      // Apex convergence burst
+      if (p >= 0.72) {
+        const ap = (p - 0.72) / 0.28;
+        apexCore.scale.setScalar(0.4 + Math.sin(ap * Math.PI) * 2.2);
+        apexCore.rotation.y = ap * Math.PI * 2;
+        apexMat.opacity = Math.sin(ap * Math.PI) * 0.95;
+        if (!bursted) {
+          bursted = true;
+          this._spawnBurst(origin, glowCol, 24, 5.2, 0.10, 0.52 * durScale);
+        }
+      }
+    });
+
+    return dur;
+  }
+
   playSkillVfx(archetype, typeId, startPos, targetPos, speedScale = 1.0) {
     const typeInfo = TYPES[typeId] || TYPES.CLOUD;
     const coreCol = typeInfo.hex;

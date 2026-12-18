@@ -7,7 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>AGENT ARENA — 20종 AI 에이전트 3D 배틀</title>
+  <title>AGENT ARENA v3.0 — 20종 AI 에이전트 3D 배틀</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230a1022'/><text x='32' y='35' dominant-baseline='middle' text-anchor='middle' font-size='40'>⚡</text></svg>" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -29,11 +30,31 @@
       </div>
     </div>
 
+    <!-- 3vs3 Team Synergy Alert Banner -->
+    <div id="synergyBanner" class="synergy-banner hidden" aria-live="polite" aria-atomic="true">
+      <div class="syn-banner-card" id="synBannerCard">
+        <div class="syn-banner-side" id="synBannerSide">🔵 PLAYER TEAM SYNERGY</div>
+        <div class="syn-banner-title" id="synBannerTitle">🇰🇷 K-AI 국가대표</div>
+        <div class="syn-banner-desc" id="synBannerDesc"></div>
+        <div class="syn-banner-members" id="synBannerMembers"></div>
+      </div>
+    </div>
+
+    <!-- Achievement Unlock Toast -->
+    <div id="achievementToast" class="achievement-toast hidden" role="status" aria-live="polite">
+      <div class="ach-toast-icon" id="achToastIcon">🏆</div>
+      <div class="ach-toast-body">
+        <div class="ach-toast-kicker">업적 달성!</div>
+        <div class="ach-toast-title" id="achToastTitle"></div>
+        <div class="ach-toast-desc" id="achToastDesc"></div>
+      </div>
+    </div>
+
     <!-- ==================== LOBBY SCREEN ==================== -->
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v2.6</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v3.0</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
@@ -43,6 +64,10 @@
           <button class="mode-btn" data-mode="team3v3"><span class="mode-full">🔥 3vs3 팀전</span><span class="mode-short">🔥 3v3</span></button>
         </div>
         <div class="lobby-top-actions">
+          <button class="ghost-btn" id="btnCodexLobby" aria-label="도감 및 업적 열기">
+            <span class="btn-full">📘 도감 &amp; 업적</span>
+            <span class="btn-short">📘 도감</span>
+          </button>
           <button class="ghost-btn" id="btnTutorialLobby">📖 가이드</button>
           <button class="ghost-btn" id="btnAudioMixerLobby">🎵 믹서</button>
           <button class="ghost-btn" id="btnTypeChartLobby">📊 상성표</button>
@@ -132,6 +157,7 @@
               <div class="vs-badge">3v3</div>
               <div class="team-col" id="teamPreviewEnemy"></div>
             </div>
+            <div class="lobby-synergy-preview hidden" id="lobbySynergyPreview" aria-live="polite"></div>
 
             <div class="match-controls">
               <div class="diff-group" id="diffGroup">
@@ -376,6 +402,31 @@
           <li><strong>☁️ 클라우드 &gt; 🛡️ 온디바이스:</strong> 24시간 클라우드 연산력이 로컬 기기 자원을 압도</li>
           <li><strong>🛡️ 온디바이스 &gt; 📱 라이프:</strong> 프라이버시 방화벽과 플랫폼 차단으로 외부 대리 접속 봉쇄</li>
         </ul>
+      </div>
+    </div>
+
+    <!-- ==================== CODEX & ACHIEVEMENTS MODAL ==================== -->
+    <div id="codexModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="codexModalTitle">
+      <div class="modal-card codex-card">
+        <div class="modal-head">
+          <h2 id="codexModalTitle">📘 에이전트 도감 &amp; 업적</h2>
+          <button class="util-btn" id="btnCloseCodexModal" aria-label="도감 창 닫기">✕</button>
+        </div>
+        <div class="codex-summary-bar" id="codexSummaryBar"></div>
+        <div class="codex-tabs" id="codexTabs" role="tablist">
+          <button type="button" class="codex-tab active" data-ctab="agents" role="tab" aria-selected="true">에이전트 도감 · 전적 (20)</button>
+          <button type="button" class="codex-tab" data-ctab="synergies" role="tab" aria-selected="false">3vs3 팀 시너지 (5)</button>
+          <button type="button" class="codex-tab" data-ctab="achievements" role="tab" aria-selected="false">업적 (10)</button>
+        </div>
+        <div class="codex-body">
+          <div class="codex-panel" id="codexTabAgents"></div>
+          <div class="codex-panel hidden" id="codexTabSynergies"></div>
+          <div class="codex-panel hidden" id="codexTabAchievements"></div>
+        </div>
+        <div class="codex-footer">
+          <span class="codex-save-note">💾 브라우저 localStorage 자동 저장</span>
+          <button type="button" class="util-btn danger" id="btnResetRecords">🗑️ 전적 초기화</button>
+        </div>
       </div>
     </div>
   </div>

@@ -2,6 +2,9 @@ import { TYPES, STATUSES, getTypeMultiplier } from '../data/types.js';
 import { AGENTS, AGENT_MAP } from '../data/agents.js';
 import { AGENT_FLAVOR } from '../data/flavor.js';
 import { josa } from '../data/korean.js';
+import { SYNERGIES, evaluateTeamSynergies, getAgentSynergies } from '../data/synergies.js';
+import { ACHIEVEMENTS } from '../data/achievements.js';
+import { loadSave, resetSave, recordBattleOutcome, getCodexSummary } from '../engine/storage.js';
 import {
   GUARD_ACTION,
   createBattleState,
@@ -82,6 +85,16 @@ class GameApp {
     this.lastResultPayload = null;
     this.tutStep = 0;
 
+    // v3.0 Persistence, Synergies, Achievements & Codex State
+    this.saveData = loadSave();
+    this.synergyBannerTimer = null;
+    this.achievementToastQueue = [];
+    this.achievementToastActive = false;
+    this.achToastTimer = null;
+    this.codexResetTimer = null;
+    this.activeCodexTab = 'agents';
+    this.battleOutcomeRecorded = false;
+
     this._bindEvents();
     this._setupCyberPointerFx();
     this._setupKeyboardShortcuts();
@@ -139,6 +152,9 @@ class GameApp {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         ['audioModal', 'typeModal', 'battleMenuModal'].forEach(id => document.getElementById(id)?.classList.add('hidden'));
+        if (!document.getElementById('codexModal')?.classList.contains('hidden')) {
+          this._closeCodexModal();
+        }
         if (!document.getElementById('tutorialModal').classList.contains('hidden')) {
           this._closeTutorial();
         }
@@ -148,7 +164,7 @@ class GameApp {
       }
 
       const inBattle = !document.getElementById('battleScreen').classList.contains('hidden');
-      const modalOpen = ['resultModal', 'audioModal', 'typeModal', 'switchModal', 'tutorialModal', 'battleMenuModal']
+      const modalOpen = ['resultModal', 'audioModal', 'typeModal', 'switchModal', 'tutorialModal', 'battleMenuModal', 'codexModal']
         .some(id => !document.getElementById(id)?.classList.contains('hidden'));
       if (!inBattle || modalOpen || !this.battleState || this.battleState.winner) return;
 
@@ -572,6 +588,44 @@ class GameApp {
       if (e.target.id === 'typeModal') document.getElementById('typeModal').classList.add('hidden');
     });
 
+    // Codex & Achievements Modal
+    document.getElementById('btnCodexLobby')?.addEventListener('click', () => {
+      audio.playClick();
+      this._openCodexModal();
+    });
+    document.getElementById('btnCloseCodexModal')?.addEventListener('click', () => {
+      audio.playClick();
+      this._closeCodexModal();
+    });
+    document.getElementById('codexModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'codexModal') this._closeCodexModal();
+    });
+    document.querySelectorAll('#codexTabs .codex-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        audio.playClick();
+        this._switchCodexTab(btn.dataset.ctab);
+      });
+    });
+    document.getElementById('btnResetRecords')?.addEventListener('click', () => {
+      const btn = document.getElementById('btnResetRecords');
+      if (!btn) return;
+      if (btn.dataset.confirm !== 'pending') {
+        audio.playClick();
+        btn.dataset.confirm = 'pending';
+        btn.textContent = '⚠️ 정말 초기화할까요? (다시 클릭)';
+        if (this.codexResetTimer) clearTimeout(this.codexResetTimer);
+        this.codexResetTimer = setTimeout(() => {
+          this._resetCodexResetBtn();
+        }, 3000);
+      } else {
+        audio.playClick();
+        this._resetCodexResetBtn();
+        this.saveData = resetSave();
+        this._renderCodexModal();
+        this._renderLobby();
+      }
+    });
+
     // Share Card & Copy Result
     document.getElementById('btnDownloadCard').addEventListener('click', () => {
       audio.playClick();
@@ -753,9 +807,18 @@ class GameApp {
       tabE.classList.add('hidden');
       diffGrp.classList.add('hidden');
       hint.classList.remove('hidden');
-      const best = JSON.parse(localStorage.getItem('aa_tourney_best') || '{"clears":0,"bestTurns":0}');
-      hint.textContent = best.clears > 0
-        ? `🏆 우승 ${best.clears}회 · 최단 ${best.bestTurns}턴 클리어`
+      let legacyBest = { clears: 0, bestTurns: 0 };
+      try {
+        legacyBest = JSON.parse(localStorage.getItem('aa_tourney_best') || '{"clears":0,"bestTurns":0}');
+      } catch {}
+      const saveT = this.saveData?.stats?.modes?.tournament;
+      const clears = Math.max(Number(saveT?.clears) || 0, Number(legacyBest?.clears) || 0);
+      const bestCandidates = [saveT?.bestTurns, legacyBest?.bestTurns]
+        .map(n => Number(n))
+        .filter(n => Number.isFinite(n) && n > 0 && n < 999);
+      const bestTurns = bestCandidates.length > 0 ? Math.min(...bestCandidates) : 0;
+      hint.textContent = clears > 0
+        ? `🏆 우승 ${clears}회 · 최단 ${bestTurns || '?'}턴 클리어`
         : '🏆 5명의 AI 라이벌 연속 격파 도전! (R5 보스)';
       randBtn.textContent = '🎲 랜덤 출전';
       startBtn.textContent = '🏆 5연승 AI 패권 토너먼트 시작';
@@ -769,10 +832,33 @@ class GameApp {
       startBtn.textContent = '🔥 3 vs 3 포켓몬식 팀 배틀 시작';
     }
 
+    this._renderLobbySynergyPreview();
     this._renderRoster();
     this._renderDetail(AGENT_MAP[this.previewAgentId]);
     this._renderMatchupSlots();
     this._renderMobileDrawerChrome();
+  }
+
+  _renderLobbySynergyPreview() {
+    const box = document.getElementById('lobbySynergyPreview');
+    if (!box) return;
+    if (this.gameMode !== 'team3v3') {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    box.classList.remove('hidden');
+    const activeSyns = evaluateTeamSynergies(this.playerTeamIds);
+    if (activeSyns.length === 0) {
+      box.innerHTML = '<div class="lobby-syn-empty">🔗 3vs3 시너지 조건: 같은 테마 에이전트 2명 이상 편성 시 팀 시너지 발동</div>';
+      return;
+    }
+    box.innerHTML = activeSyns.map(s => `
+      <div class="syn-chip" style="--syn-col:${s.color};border-color:${s.color}88;background:${s.color}1c;">
+        <span class="syn-chip-name">${s.icon} ${s.name} (${s.count}명)</span>
+        <span class="syn-chip-eff">${s.effectText}</span>
+      </div>
+    `).join('');
   }
 
   _renderRoster() {
@@ -998,16 +1084,59 @@ class GameApp {
     document.getElementById('ultCutin')?.classList.add('hidden');
   }
 
+  _clearSynergyBanner() {
+    if (this.synergyBannerTimer) {
+      clearTimeout(this.synergyBannerTimer);
+      this.synergyBannerTimer = null;
+    }
+    document.getElementById('synergyBanner')?.classList.add('hidden');
+  }
+
+  _showSynergyBanner(side, synergy, matchedIds = []) {
+    this._clearSynergyBanner();
+    const banner = document.getElementById('synergyBanner');
+    const card = document.getElementById('synBannerCard');
+    const sideEl = document.getElementById('synBannerSide');
+    const titleEl = document.getElementById('synBannerTitle');
+    const descEl = document.getElementById('synBannerDesc');
+    const membersEl = document.getElementById('synBannerMembers');
+    if (!banner || !card || !synergy) return;
+
+    const isEnemy = side === 'enemy';
+    card.className = `syn-banner-card ${isEnemy ? 'side-enemy' : 'side-player'}`;
+    card.style.setProperty('--syn-col', synergy.color || '#00f0ff');
+    if (sideEl) sideEl.textContent = isEnemy ? '🔴 ENEMY TEAM SYNERGY' : '🔵 PLAYER TEAM SYNERGY';
+    if (titleEl) titleEl.textContent = `${synergy.icon} ${synergy.name}`;
+    if (descEl) descEl.textContent = synergy.effectText || '';
+    if (membersEl) {
+      membersEl.innerHTML = (matchedIds || [])
+        .map(id => AGENT_MAP[id])
+        .filter(Boolean)
+        .map(a => `<span class="syn-member-pill"><img src="${a.img}" alt="${a.name}" /><span>${a.name}</span></span>`)
+        .join('');
+    }
+
+    banner.classList.remove('hidden');
+    const sp = this.speedMult || 1;
+    const durMs = Math.max(950, Math.round(1350 / sp));
+    this.synergyBannerTimer = setTimeout(() => {
+      banner.classList.add('hidden');
+      this.synergyBannerTimer = null;
+    }, durMs);
+  }
+
   // ==================== BATTLE FLOW ====================
   async startBattle() {
     if (this.transitioning) return;
     this.transitioning = true;
     const sid = ++this.battleSessionId;
     this.busy = true;
+    this.battleOutcomeRecorded = false;
     this.forcedSwitchPending = false;
     this.actingSide = null;
     this._setMobileDrawer('none');
     this._clearCutin();
+    this._clearSynergyBanner();
     this._hideActionCallout();
     this._setLastActionSummary('');
     this.arena.vfx.clear();
@@ -1115,7 +1244,11 @@ class GameApp {
       bar.innerHTML = `<span>🏆 ROUND ${r} / 5 ${r === 5 ? '· 👑 FINAL BOSS' : ''}${buffTxt}</span>`;
     } else if (this.gameMode === 'team3v3') {
       bar.classList.remove('hidden');
-      bar.innerHTML = `<span>🔥 3 vs 3 팀 배틀 (상성 1.5x / 0.7x)</span>`;
+      const pSyns = this.battleState?.synergies?.player || [];
+      const synPills = pSyns.map(s =>
+        `<span class="mode-syn-pill" style="--syn-col:${s.color};border-color:${s.color}88;background:${s.color}22;color:${s.glow};" title="${s.effectText}">${s.icon} ${s.name}</span>`
+      ).join('');
+      bar.innerHTML = `<span>🔥 3 vs 3 팀 배틀 (상성 1.5x / 0.7x)</span>${synPills}`;
     } else {
       bar.classList.add('hidden');
     }
@@ -1154,6 +1287,7 @@ class GameApp {
     this.actingSide = null;
     this._setMobileDrawer('none');
     this._clearCutin();
+    this._clearSynergyBanner();
     this._hideActionCallout();
     this._setLastActionSummary('');
     document.getElementById('fxOverlay').innerHTML = '';
@@ -1476,6 +1610,15 @@ class GameApp {
     if (ev.message) {
       this._setCaption(ev.message);
       this._addLog(ev.message);
+    }
+
+    if (ev.type === 'SYNERGY_TRIGGER') {
+      audio.playSynergy();
+      this.arena.playTeamSynergyVfx(ev.side, ev.synergy.hex, ev.synergy.glowHex);
+      this._showSynergyBanner(ev.side, ev.synergy, ev.matchedIds);
+      this._renderHud();
+      await this._sleepIfAlive(Math.max(650, Math.round(850 / sp)), sid);
+      return;
     }
 
     if (ev.type === 'SWITCH') {
@@ -2158,7 +2301,218 @@ class GameApp {
       teamAgents: m === 'team3v3' ? this.battleState.teams.player.map(f => f.agent) : null
     };
 
+    if (!this.battleOutcomeRecorded && this.battleState?.winner) {
+      this.battleOutcomeRecorded = true;
+      const res = recordBattleOutcome({
+        mode: m,
+        winner: this.battleState.winner,
+        battleState: this.battleState,
+        isTourneyChampion,
+        tourneyTotalTurns: isTourneyChampion ? this.tourney.totalTurns : null,
+        tourneyRound: m === 'tournament' ? this.tourney.round : 0
+      });
+      this.saveData = res.save;
+      if (res.newlyUnlocked?.length > 0) {
+        this._enqueueAchievementToasts(res.newlyUnlocked);
+      }
+    }
+
     document.getElementById('resultModal').classList.remove('hidden');
+  }
+
+  // ==================== ACHIEVEMENT TOASTS & CODEX MODAL ====================
+  _enqueueAchievementToasts(newlyUnlocked) {
+    if (!Array.isArray(newlyUnlocked) || newlyUnlocked.length === 0) return;
+    this.achievementToastQueue.push(...newlyUnlocked);
+    if (!this.achievementToastActive) {
+      this._drainAchievementToastQueue();
+    }
+  }
+
+  _drainAchievementToastQueue() {
+    if (this.achievementToastQueue.length === 0) {
+      this.achievementToastActive = false;
+      return;
+    }
+    this.achievementToastActive = true;
+    const ach = this.achievementToastQueue.shift();
+    const toast = document.getElementById('achievementToast');
+    const iconEl = document.getElementById('achToastIcon');
+    const titleEl = document.getElementById('achToastTitle');
+    const descEl = document.getElementById('achToastDesc');
+    if (!toast) {
+      this.achievementToastActive = false;
+      return;
+    }
+    if (iconEl) iconEl.textContent = ach.icon || '🏆';
+    if (titleEl) titleEl.textContent = ach.name || '';
+    if (descEl) descEl.textContent = ach.desc || '';
+    toast.classList.remove('hidden');
+
+    if (this.achToastTimer) clearTimeout(this.achToastTimer);
+    this.achToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+      this.achToastTimer = setTimeout(() => {
+        this.achToastTimer = null;
+        this._drainAchievementToastQueue();
+      }, 220);
+    }, 2600);
+  }
+
+  _resetCodexResetBtn() {
+    if (this.codexResetTimer) {
+      clearTimeout(this.codexResetTimer);
+      this.codexResetTimer = null;
+    }
+    const btn = document.getElementById('btnResetRecords');
+    if (btn) {
+      delete btn.dataset.confirm;
+      btn.textContent = '🗑️ 전적 초기화';
+    }
+  }
+
+  _openCodexModal() {
+    this.saveData = loadSave();
+    this._resetCodexResetBtn();
+    this._switchCodexTab(this.activeCodexTab || 'agents');
+    this._renderCodexModal();
+    document.getElementById('codexModal')?.classList.remove('hidden');
+  }
+
+  _closeCodexModal() {
+    this._resetCodexResetBtn();
+    document.getElementById('codexModal')?.classList.add('hidden');
+  }
+
+  _switchCodexTab(tabName = 'agents') {
+    this.activeCodexTab = tabName;
+    document.querySelectorAll('#codexTabs .codex-tab').forEach(btn => {
+      const isActive = btn.dataset.ctab === tabName;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+    document.getElementById('codexTabAgents')?.classList.toggle('hidden', tabName !== 'agents');
+    document.getElementById('codexTabSynergies')?.classList.toggle('hidden', tabName !== 'synergies');
+    document.getElementById('codexTabAchievements')?.classList.toggle('hidden', tabName !== 'achievements');
+  }
+
+  _renderCodexModal() {
+    const save = this.saveData || loadSave();
+    const summary = getCodexSummary(save);
+
+    const summaryEl = document.getElementById('codexSummaryBar');
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="codex-sum-chip"><span>📘 도감 등록</span><strong>${summary.encounteredCount} / ${summary.totalAgents}</strong></div>
+        <div class="codex-sum-chip"><span>⚔️ AI 전적</span><strong>${summary.totalWins}승 ${summary.totalLosses}패 (${summary.winRate}%)</strong></div>
+        <div class="codex-sum-chip"><span>🔥 최다 연승</span><strong>${summary.maxWinStreak}연승</strong></div>
+        <div class="codex-sum-chip"><span>🔗 팀 시너지</span><strong>${summary.synergiesTriggeredCount} / ${summary.totalSynergies}종</strong></div>
+        <div class="codex-sum-chip"><span>🏆 업적 달성</span><strong>${summary.unlockedAchievements} / ${summary.totalAchievements}</strong></div>
+      `;
+    }
+
+    // 1. Agents Tab (20)
+    const agentsEl = document.getElementById('codexTabAgents');
+    if (agentsEl) {
+      agentsEl.innerHTML = `
+        <div class="codex-agent-grid">
+          ${AGENTS.map(a => {
+            const t = TYPES[a.type];
+            const rec = save.agents?.[a.id] || {};
+            const seen = rec.encountered === true;
+            const wins = Number(rec.wins) || 0;
+            const losses = Number(rec.losses) || 0;
+            const total = wins + losses;
+            const wr = total > 0 ? Math.round((wins / total) * 100) : 0;
+            const syns = getAgentSynergies(a.id);
+            const flavor = AGENT_FLAVOR[a.id];
+            return `
+              <div class="codex-agent-card ${seen ? 'seen' : 'unseen'}">
+                <div class="ca-head">
+                  <img class="ca-thumb" src="${a.img}" alt="${a.name}" />
+                  <div class="ca-title-wrap">
+                    <div class="ca-name">${a.name} <span class="ca-type" style="color:${t.color};">${t.icon} ${t.name}</span></div>
+                    <div class="ca-sub">${a.en} · ${a.dev}</div>
+                  </div>
+                </div>
+                <div class="ca-record">
+                  <span>통산 <strong>${wins}승 ${losses}패</strong> (${wr}%)</span>
+                  <span class="ca-record-split">1v1 ${rec.wins1v1 || 0}승 ${rec.losses1v1 || 0}패 · 3v3 ${rec.wins3v3 || 0}승 ${rec.losses3v3 || 0}패</span>
+                </div>
+                <div class="ca-meta">
+                  <span>💥 누적 피해 ${(rec.damageDealt || 0).toLocaleString()}</span>
+                  <span>💀 KO ${rec.koCount || 0}</span>
+                  ${rec.tourneyClears > 0 ? `<span>👑 우승 ${rec.tourneyClears}</span>` : ''}
+                </div>
+                <div class="ca-syn-tags">
+                  ${syns.map(s => `<span class="ca-syn-tag" style="border-color:${s.color}66;color:${s.glow};">${s.icon} ${s.name}</span>`).join('')}
+                </div>
+                <div class="ca-trivia">${seen ? (flavor?.trivia || a.role) : '🔒 아레나에서 조우하면 상세 프로필이 해금됩니다.'}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // 2. Synergies Tab (5)
+    const synEl = document.getElementById('codexTabSynergies');
+    if (synEl) {
+      synEl.innerHTML = `
+        <div class="codex-synergy-list">
+          ${SYNERGIES.map(syn => {
+            const count = Number(save.stats?.synergiesTriggered?.[syn.id]) || 0;
+            return `
+              <div class="codex-synergy-card" style="--syn-col:${syn.color};border-color:${syn.color}55;">
+                <div class="cs-head">
+                  <div class="cs-title" style="color:${syn.glow};">${syn.icon} ${syn.name} <span class="cs-req">(${syn.minCount}명 이상 편성)</span></div>
+                  <div class="cs-count ${count > 0 ? 'triggered' : ''}">발동 ${count}회</div>
+                </div>
+                <div class="cs-effect">${syn.effectText}</div>
+                <div class="cs-desc">${syn.desc}</div>
+                <div class="cs-members">
+                  ${syn.members.map(id => {
+                    const ag = AGENT_MAP[id];
+                    if (!ag) return '';
+                    return `<span class="cs-member-pill"><img src="${ag.img}" alt="${ag.name}" /><span>${ag.name}</span></span>`;
+                  }).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // 3. Achievements Tab (10)
+    const achEl = document.getElementById('codexTabAchievements');
+    if (achEl) {
+      achEl.innerHTML = `
+        <div class="codex-ach-list">
+          ${ACHIEVEMENTS.map(ach => {
+            const rec = save.achievements?.[ach.id] || { unlocked: false, unlockedAt: null };
+            const unlocked = rec.unlocked === true;
+            const rawProg = Number(ach.getProgress(save)) || 0;
+            const prog = unlocked ? ach.target : Math.min(ach.target, Math.max(0, rawProg));
+            const pct = Math.min(100, Math.round((prog / Math.max(1, ach.target)) * 100));
+            const dateStr = rec.unlockedAt ? rec.unlockedAt.slice(0, 10) : '';
+            return `
+              <div class="codex-ach-card ${unlocked ? 'unlocked' : 'locked'}">
+                <div class="ca-ach-icon">${ach.icon}</div>
+                <div class="ca-ach-info">
+                  <div class="ca-ach-title">${ach.name}</div>
+                  <div class="ca-ach-desc">${ach.desc}</div>
+                  <div class="ca-ach-bar"><div class="ca-ach-fill" style="width:${pct}%;"></div></div>
+                </div>
+                <div class="ca-ach-status">
+                  ${unlocked ? `<span>✅ 달성</span>${dateStr ? `<small>${dateStr}</small>` : ''}` : `<span>${prog} / ${ach.target}</span>`}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
   }
 }
 
