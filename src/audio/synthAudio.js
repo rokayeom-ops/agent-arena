@@ -29,7 +29,9 @@ const SFX_FILES = {
   buff_heal: './assets/audio/sfx/sfx_buff_heal.wav',
   debuff_glitch: './assets/audio/sfx/sfx_debuff_glitch.wav',
   ko: './assets/audio/sfx/sfx_ko.wav',
-  synergy: './assets/audio/sfx/sfx_synergy.wav'
+  synergy: './assets/audio/sfx/sfx_synergy.wav',
+  plugin_install: './assets/audio/sfx/sfx_plugin_install.wav',
+  counter_ready: './assets/audio/sfx/sfx_counter_ready.wav'
 };
 
 // Stage 1: Core UI + immediate battle feedback; Stage 2: Remaining SFX staggered lazily
@@ -483,6 +485,16 @@ class GameAudioEngine {
     if (this.muted) return;
     this.duckBgm(0.58, 0.45, 0.30);
     this._playSfx('synergy', { vol: 0.90, side });
+  }
+
+  playPluginInstall(side = null) {
+    if (this.muted) return;
+    this.duckBgm(0.62, 0.35, 0.25);
+    this._playSfx('plugin_install', { vol: 0.90, side });
+  }
+
+  playCounterReady(side = null) {
+    this._playSfx('counter_ready', { vol: 0.88, side });
   }
 
   playDebuff(side = null) {

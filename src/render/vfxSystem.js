@@ -274,11 +274,255 @@ export class VfxSystem {
     return dur;
   }
 
-  playSkillVfx(archetype, typeId, startPos, targetPos, speedScale = 1.0) {
+  _resolveColorHex(colorHex, fallback = 0x38bdf8) {
+    if (typeof colorHex === 'number' && Number.isFinite(colorHex)) return colorHex;
+    if (typeof colorHex === 'string' && colorHex.trim()) {
+      const parsed = Number.parseInt(colorHex.trim().replace(/^#/, ''), 16);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return fallback;
+  }
+
+  _spawnPluginOverclockAccent(startPos, targetPos, pluginColorHex, durScale = 1.0) {
+    const accentCol = this._resolveColorHex(pluginColorHex, 0x38bdf8);
+    const casterOrigin = startPos ? startPos.clone() : new THREE.Vector3(0, 0.85, 0);
+
+    // 1. Caster overclock ring burst (reuses pooled torusThin + unitRing)
+    const casterGroup = new THREE.Group();
+    casterGroup.position.copy(casterOrigin);
+
+    const ringMat = neonMat(accentCol, 2.7);
+    ringMat.transparent = true;
+    ringMat.opacity = 0.96;
+    const outerRing = new THREE.Mesh(this.geos.torusThin, ringMat);
+    outerRing.rotation.x = Math.PI / 2;
+    casterGroup.add(outerRing);
+
+    const discMat = new THREE.MeshBasicMaterial({
+      color: accentCol,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const discRing = new THREE.Mesh(this.geos.unitRing, discMat);
+    discRing.rotation.x = -Math.PI / 2;
+    casterGroup.add(discRing);
+
+    const casterDur = 0.42 * durScale;
+    this._addEffect(casterGroup, casterDur, (p) => {
+      const ease = 1 - Math.pow(1 - p, 2);
+      outerRing.scale.setScalar(0.32 + ease * 1.18);
+      outerRing.rotation.z = p * Math.PI * 2.4;
+      ringMat.opacity = 0.96 * (1 - p);
+
+      discRing.scale.setScalar(0.42 + ease * 1.35);
+      discRing.rotation.z = -p * Math.PI * 1.8;
+      discMat.opacity = 0.72 * (1 - p);
+    });
+    this._spawnBurst(casterOrigin, accentCol, 6, 3.3, 0.06, 0.34 * durScale);
+
+    // 2. Target overclock lock-on ring burst (if distinct from caster)
+    if (targetPos && casterOrigin.distanceToSquared(targetPos) > 0.04) {
+      const targetOrigin = targetPos.clone();
+      const targetGroup = new THREE.Group();
+      targetGroup.position.copy(targetOrigin);
+
+      const tRingMat = neonMat(accentCol, 2.8);
+      tRingMat.transparent = true;
+      tRingMat.opacity = 0.94;
+      const tRing = new THREE.Mesh(this.geos.torusThin, tRingMat);
+      tRing.rotation.set(Math.PI / 2 + 0.24, 0, 0);
+      targetGroup.add(tRing);
+
+      const tHaloMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const tHalo = new THREE.Mesh(this.geos.unitRing, tHaloMat);
+      tHalo.rotation.x = -Math.PI / 2;
+      targetGroup.add(tHalo);
+
+      const targetDur = 0.46 * durScale;
+      this._addEffect(targetGroup, targetDur, (p) => {
+        const ease = 1 - Math.pow(1 - p, 2);
+        tRing.scale.setScalar(0.28 + ease * 1.38);
+        tRing.rotation.z = -p * Math.PI * 3.0;
+        tRingMat.opacity = 0.94 * (1 - p);
+
+        tHalo.scale.setScalar(0.35 + ease * 1.55);
+        tHaloMat.opacity = 0.65 * (1 - p);
+      });
+    }
+  }
+
+  playPluginInstallVfx(pos, colorHex = 0x38bdf8, speedScale = 1.0) {
+    const coreCol = this._resolveColorHex(colorHex, 0x38bdf8);
+    const safeSpeed = Math.max(0.25, Number(speedScale) || 1.0);
+    const durScale = 1 / safeSpeed;
+    const dur = 0.55 * durScale;
+    const chipDur = 0.38 * durScale;
+    const chipFrac = Math.min(0.95, chipDur / dur);
+
+    const origin = pos ? pos.clone() : new THREE.Vector3(0, 0.85, 0);
+    const centerY = origin.y > 0.15 ? origin.y : 0.85;
+    const lockWorldPos = new THREE.Vector3(origin.x, centerY, origin.z);
+
+    // Group anchored on fighter pedestal XZ so local y matches arena height
+    const g = new THREE.Group();
+    g.position.set(origin.x, 0, origin.z);
+
+    // 1. Two counter-rotating neon circuit rings rising from pedestal (y: 0.1 -> 1.85 over 0.55s)
+    const ringMat1 = neonMat(coreCol, 2.6);
+    ringMat1.transparent = true;
+    ringMat1.opacity = 0.96;
+    const ring1 = new THREE.Mesh(this.geos.torusThin, ringMat1);
+    ring1.rotation.x = Math.PI / 2;
+    ring1.position.set(0, 0.1, 0);
+    g.add(ring1);
+
+    const ringMat2 = neonMat(0xffffff, 2.5);
+    ringMat2.color.setHex(coreCol).lerp(new THREE.Color(0xffffff), 0.42);
+    ringMat2.emissive.setHex(coreCol).lerp(new THREE.Color(0xffffff), 0.32);
+    ringMat2.transparent = true;
+    ringMat2.opacity = 0.92;
+    const ring2 = new THREE.Mesh(this.geos.torusThin, ringMat2);
+    ring2.rotation.x = Math.PI / 2 + 0.16;
+    ring2.position.set(0, 0.1, 0);
+    g.add(ring2);
+
+    // Floor pedestal lock-in halo (reuses pooled unitRing)
+    const floorRingMat = new THREE.MeshBasicMaterial({
+      color: coreCol,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const floorRing = new THREE.Mesh(this.geos.unitRing, floorRingMat);
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.set(0, 0.08, 0);
+    g.add(floorRing);
+
+    // 2. Four converging neon octahedral data chips flying inward from r = 1.8m to fighter center (0.38s)
+    const chips = [];
+    for (let i = 0; i < 4; i++) {
+      const cMat = neonMat(coreCol, 2.7);
+      cMat.transparent = true;
+      cMat.opacity = 1.0;
+      const chip = new THREE.Mesh(this.geos.unitOcta, cMat);
+      chip.scale.set(0.13, 0.18, 0.13);
+      g.add(chip);
+      chips.push({
+        mesh: chip,
+        mat: cMat,
+        baseAngle: (i * Math.PI) / 2 + Math.PI / 4,
+        yOffset: (i % 2 === 0 ? 0.52 : 0.28)
+      });
+    }
+
+    // 3. Brief vertical energy pulse column (reuses pooled unitCylOpen)
+    const colMat = new THREE.MeshBasicMaterial({
+      color: coreCol,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const column = new THREE.Mesh(this.geos.unitCylOpen, colMat);
+    column.position.set(0, 1.15, 0);
+    column.scale.set(0.55, 2.3, 0.55);
+    g.add(column);
+
+    let lockedIn = false;
+
+    this._addEffect(g, dur, (p) => {
+      // Rising counter-rotating circuit rings (y: 0.1 -> 1.85)
+      const riseEase = 1 - Math.pow(1 - p, 2);
+      const y1 = THREE.MathUtils.lerp(0.1, 1.85, riseEase);
+      ring1.position.y = y1;
+      ring1.rotation.z = p * Math.PI * 3.6;
+      const r1Scale = 0.88 + Math.sin(p * Math.PI) * 0.26 - p * 0.22;
+      ring1.scale.setScalar(Math.max(0.2, r1Scale));
+      ringMat1.opacity = p < 0.72 ? 0.96 : Math.max(0, 0.96 * (1 - (p - 0.72) / 0.28));
+
+      const p2 = Math.min(1, p * 1.08);
+      const y2 = THREE.MathUtils.lerp(0.1, 1.85, p2 * p2 * (3 - 2 * p2));
+      ring2.position.y = y2;
+      ring2.rotation.z = -p * Math.PI * 4.4;
+      ring2.rotation.y = p * Math.PI * 1.6;
+      const r2Scale = 0.68 + Math.sin(p * Math.PI) * 0.24 - p * 0.14;
+      ring2.scale.setScalar(Math.max(0.2, r2Scale));
+      ringMat2.opacity = p < 0.68 ? 0.92 : Math.max(0, 0.92 * (1 - (p - 0.68) / 0.32));
+
+      // Pedestal halo pulse
+      floorRing.scale.setScalar(0.55 + riseEase * 1.25);
+      floorRing.rotation.z = p * Math.PI * 2.0;
+      floorRingMat.opacity = 0.78 * (1 - p);
+
+      // Converging 4 octahedral data chips (radius 1.8m -> 0 over 0.38s)
+      const convT = Math.min(1, p / chipFrac);
+      if (convT < 1) {
+        const accel = convT * convT;
+        const radius = THREE.MathUtils.lerp(1.8, 0.05, accel);
+        const swirl = convT * Math.PI * 1.35;
+        for (const ch of chips) {
+          const a = ch.baseAngle + swirl;
+          ch.mesh.visible = true;
+          ch.mesh.position.set(
+            Math.cos(a) * radius,
+            THREE.MathUtils.lerp(centerY + ch.yOffset, centerY, accel),
+            Math.sin(a) * radius
+          );
+          ch.mesh.rotation.y = a * 2.2 + convT * Math.PI * 3;
+          ch.mesh.rotation.x = convT * Math.PI * 2.5;
+          const sc = 1.0 + Math.sin(convT * Math.PI) * 0.25;
+          ch.mesh.scale.set(0.13 * sc, 0.18 * sc, 0.13 * sc);
+          ch.mat.opacity = 1.0;
+        }
+      } else {
+        for (const ch of chips) ch.mesh.visible = false;
+        if (!lockedIn) {
+          lockedIn = true;
+          this._spawnBurst(lockWorldPos, coreCol, 18, 4.7, 0.085, 0.42 * durScale);
+          this._spawnBurst(lockWorldPos, 0xffffff, 8, 3.4, 0.06, 0.28 * durScale);
+        }
+      }
+
+      // Vertical energy pulse column (surges sharply on lock-in, fades cleanly)
+      const basePulse = Math.sin(p * Math.PI);
+      const lockBoost = p >= chipFrac ? Math.sin(((p - chipFrac) / Math.max(0.05, 1 - chipFrac)) * Math.PI) * 0.42 : 0;
+      const colRadius = 0.45 + basePulse * 0.42 + lockBoost * 0.45;
+      column.scale.set(colRadius, 2.25 + basePulse * 0.55, colRadius);
+      column.rotation.y = p * Math.PI * 2.2;
+      colMat.opacity = Math.min(0.62, basePulse * 0.34 + lockBoost * 0.55);
+    });
+
+    return dur;
+  }
+
+  playSkillVfx(archetype, typeId, startPos, targetPos, speedScaleOrOpts = 1.0, maybeOpts = null) {
+    let speedScale = 1.0;
+    let opts = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+    if (typeof speedScaleOrOpts === 'object' && speedScaleOrOpts !== null) {
+      opts = speedScaleOrOpts;
+      speedScale = opts.speedScale ?? 1.0;
+    } else if (speedScaleOrOpts !== undefined && speedScaleOrOpts !== null) {
+      speedScale = Number(speedScaleOrOpts) || 1.0;
+    }
+    speedScale = Math.max(0.25, speedScale);
+
     const typeInfo = TYPES[typeId] || TYPES.CLOUD;
     const coreCol = typeInfo.hex;
     const glowCol = typeInfo.glowHex;
     const durScale = 1 / speedScale;
+
+    if (opts?.pluginColorHex !== undefined && opts?.pluginColorHex !== null) {
+      this._spawnPluginOverclockAccent(startPos, targetPos, opts.pluginColorHex, durScale);
+    }
 
     if (archetype === 'PROJECTILE') {
       const g = new THREE.Group();

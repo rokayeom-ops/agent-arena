@@ -1,5 +1,10 @@
 import { getTypeMultiplier } from '../data/types.js';
 import {
+  PLUGIN_INSTALL_COST,
+  GLITCH_TYPE_STATUS,
+  getEffectiveSkill
+} from '../data/plugins.js';
+import {
   GUARD_ACTION,
   canUseAction,
   getEffectiveSkillCost,
@@ -8,7 +13,11 @@ import {
   calculateDamagePreview,
   cloneBattleState,
   resolveTurn,
-  nextStateRandom
+  nextStateRandom,
+  getMaxPluginsAllowed,
+  ensurePluginDraft,
+  canInstallPlugin,
+  installSkillPlugin
 } from './battleEngine.js';
 
 const STATUS_VALUES = {
@@ -18,10 +27,21 @@ const STATUS_VALUES = {
   BLOCKED: 18
 };
 
+function getEffectiveSkills(fighter) {
+  const skills = fighter?.agent?.skills || [];
+  const out = new Array(skills.length);
+  for (let i = 0; i < skills.length; i++) {
+    out[i] = getEffectiveSkill(fighter, i);
+  }
+  return out;
+}
+
 function getBestIncomingThreat(state, defender, attacker) {
   let maxDmg = 0;
   let maxPrioDmg = 0;
-  for (const sk of attacker.agent.skills) {
+  const effSkills = getEffectiveSkills(attacker);
+  for (let i = 0; i < effSkills.length; i++) {
+    const sk = effSkills[i];
     if (sk.kind !== 'attack' && sk.kind !== 'copy') continue;
     if (!canUseAction(attacker, sk).ok) continue;
     const prev = calculateDamagePreview(state, attacker, defender, sk);
@@ -80,9 +100,14 @@ function scoreActionFast(state, side, action, difficulty = 'normal', threatCache
 
   const cost = getEffectiveSkillCost(actor, action);
   const fx = action.effects || {};
+  const pluginId = action.pluginId || null;
 
   if (action.kind === 'attack' || action.kind === 'copy') {
-    const prev = calculateDamagePreview(state, actor, target, action);
+    const likelyFirst = (action.priority || 0) >= 1 || (!actorSlower && actorSpd > targetSpd);
+    const prev = calculateDamagePreview(state, actor, target, action, {
+      actedFirst: likelyFirst,
+      isSecondMover: !likelyFirst
+    });
     const estDmg = prev.expected;
     let score = estDmg;
 
@@ -109,6 +134,26 @@ function scoreActionFast(state, side, action, difficulty = 'normal', threatCache
         score += baseVal * (fx.status.chance || 0.4) * resistMult * 1.35;
       }
     }
+    if (pluginId === 'glitch_payload' && !target.debuff) {
+      const glitchStatusId = GLITCH_TYPE_STATUS[action.type || actor.agent.type] || 'RATE_LIMIT';
+      const baseVal = STATUS_VALUES[glitchStatusId] || 18;
+      const resistMult = (target.agent.passive.id === 'private_cloud' ? 0.65 : 1.0) * (1 - (target.synergyBonuses?.statusResist || 0));
+      const immune = glitchStatusId === 'HALLUCINATION' && target.agent.passive.id === 'citation_shield';
+      if (!immune) {
+        score += baseVal * 0.48 * resistMult * 1.15;
+      }
+    }
+    if (pluginId === 'siphon_webhook') {
+      const healVal = Math.min(actor.maxHp - actor.hp, estDmg * 0.22);
+      score += healVal * 0.55 + Math.min(8, target.tk) * 0.72;
+    }
+    if (pluginId === 'guardrail_counter') {
+      score += 6; // +15% DEF (1 turn) value
+    }
+    if (pluginId === 'mirror_sandbox' && (actor.pluginUses?.[action.skillIdx] || 0) < 2) {
+      if (actor.debuff) score += 24;
+      if (!actor.approval) score += 20;
+    }
     if (fx.dispelEnemy && (target.approval || target.modTimers.some(m => m.val > 0) || target.critBuff.turns > 0)) {
       score += difficulty === 'hard' ? 36 : 22;
     }
@@ -128,7 +173,7 @@ function scoreActionFast(state, side, action, difficulty = 'normal', threatCache
       else score -= rec * 0.35;
     }
     if (fx.shieldBreaker && target.approval) score += 26;
-    if (cost === 0 && actor.tk < 35) score += 14;
+    if (cost === 0 && actor.tk < 35) score += 14 + (pluginId === 'prompt_cache' ? 10 : 0);
     if (cost >= 45 && target.approval && !fx.ignoreShield && !fx.shieldBreaker && !fx.dispelEnemy && (action.hits || 1) === 1) {
       score -= difficulty === 'hard' ? 28 : 16;
     }
@@ -139,10 +184,17 @@ function scoreActionFast(state, side, action, difficulty = 'normal', threatCache
     const alreadyPending = (state.sidePendingHits?.[oppSide]?.length || 0) > 0;
     let score = 10;
     if (actor.nextBoost > 1.0) score -= 32; // Don't waste charged nextBoost on another support
-    if (actorInKoRange && !fx.selfApproval && !fx.selfHealPct) score -= 40;
-    if (fx.selfHealPct) {
+    if (actor.guardCounterReady) score -= 18; // Prefer cashing in +15% guard counter on attack
+    if (actorInKoRange && !fx.selfApproval && !fx.selfHealPct && pluginId !== 'mirror_sandbox') score -= 40;
+    const totalHealPct = (fx.selfHealPct || 0) + (actorSlower && pluginId === 'guardrail_counter' ? 10 : 0);
+    if (totalHealPct > 0) {
       const hpRatio = actor.hp / actor.maxHp;
-      score += hpRatio < 0.45 ? 58 : hpRatio < 0.68 ? 22 : -22;
+      score += hpRatio < 0.45 ? 58 : hpRatio < 0.68 ? 22 : -18;
+    }
+    if (pluginId === 'guardrail_counter') score += 7;
+    if (pluginId === 'mirror_sandbox' && (actor.pluginUses?.[action.skillIdx] || 0) < 2) {
+      if (actor.debuff) score += 26;
+      if (!actor.approval) score += (target.tk >= 45 || actorInKoRange ? 36 : 20);
     }
     if (fx.cleanse && actor.debuff) score += 28;
     if (fx.selfApproval) {
@@ -169,14 +221,15 @@ function scoreActionFast(state, side, action, difficulty = 'normal', threatCache
 
   if (action.kind === 'guard') {
     let score = 6;
-    if (actor.tk < 30 && actor.hp / actor.maxHp > 0.28) score += 24;
-    if (target.tk >= 50 && !actor.approval && actor.hp / actor.maxHp < 0.68) {
-      score += difficulty === 'hard' ? 38 : 24;
+    if (actor.tk < 25 && actor.hp / actor.maxHp > 0.28) score += 20;
+    if (target.tk >= 50 && !actor.approval && actor.hp / actor.maxHp < 0.65) {
+      score += difficulty === 'hard' ? 32 : 22;
     }
     if (actorInKoRange && threat.maxDmg * 0.60 < actor.hp && !actor.approval) {
-      score += 36;
+      score += 34;
     }
-    if (actor.nextBoost > 1.0) score -= 18;
+    if (actor.nextBoost > 1.0) score -= 22;
+    if (actor.guardCounterReady) score -= 18;
     return score;
   }
 
@@ -188,6 +241,7 @@ function evaluateFighterValue(f) {
   let v = (f.hp / f.maxHp) * 200;
   v += Math.min(f.tk, f.maxTk) * 0.30;
   if (f.approval) v += 16;
+  if (f.guardCounterReady) v += 4.5;
   if (f.nextBoost > 1.0) v += (f.nextBoost - 1.0) * 42;
   if (f.nextFree) v += 14;
   if (f.critBuff.turns > 0) v += f.critBuff.val * Math.min(2, f.critBuff.turns) * 18;
@@ -263,6 +317,12 @@ function evaluateBattleState(state, side) {
   // Pending delayed hits weighted by actual skill power
   score += pendingHitsValue(state.sidePendingHits?.[oppSide]) - pendingHitsValue(state.sidePendingHits?.[side]);
 
+  // v4.0 CP economy advantage (modest value only while plugins remain installable & below threshold)
+  const maxPlugins = getMaxPluginsAllowed(state);
+  const myCpVal = (state.pluginsInstalledCount?.[side] || 0) < maxPlugins ? Math.min(2, state.cp?.[side] || 0) : 0;
+  const oppCpVal = (state.pluginsInstalledCount?.[oppSide] || 0) < maxPlugins ? Math.min(2, state.cp?.[oppSide] || 0) : 0;
+  score += (myCpVal - oppCpVal) * 3.0;
+
   // Endgame tempo incentive to prevent stalling
   if (state.turn >= 8) {
     score += (1 - oppActive.hp / oppActive.maxHp) * 18;
@@ -292,6 +352,15 @@ function computeFractionalProbBonus(state, actor, target, action) {
       bonus += p * val * 0.85;
     }
   }
+  if (action.pluginId === 'glitch_payload' && !target.debuff) {
+    const glitchStatusId = GLITCH_TYPE_STATUS[action.type || actor.agent.type] || 'RATE_LIMIT';
+    const immune = glitchStatusId === 'HALLUCINATION' && target.agent.passive.id === 'citation_shield';
+    if (!immune) {
+      const resistMult = (target.agent.passive.id === 'private_cloud' ? 0.65 : 1.0) * (1 - (target.synergyBonuses?.statusResist || 0));
+      const val = STATUS_VALUES[glitchStatusId] || 18;
+      bonus += 0.48 * resistMult * val * 0.72;
+    }
+  }
   if (fx.enemyStatChance && fx.enemyStatChance.chance < 0.5) {
     bonus += fx.enemyStatChance.chance * Math.abs(fx.enemyStatChance.val) * 0.55;
   }
@@ -303,7 +372,7 @@ function buildCandidates(state, side, includeTacticalSwitch = false) {
   const actor = state.fighters[side];
   const oppSide = side === 'player' ? 'enemy' : 'player';
   const target = state.fighters[oppSide];
-  const list = [...actor.agent.skills, GUARD_ACTION].filter(a => canUseAction(actor, a).ok);
+  const list = [...getEffectiveSkills(actor), GUARD_ACTION].filter(a => canUseAction(actor, a).ok);
 
   if (includeTacticalSwitch && state.isTeam3v3 && actor.hp / actor.maxHp > 0.14) {
     const bench = getAliveBench(state, side);
@@ -387,11 +456,12 @@ function chooseHardExpectimaxAction(state, side) {
       if (val < worstVal) worstVal = val;
     }
 
-    // 70% Expectimax + 30% Minimax blend + smooth probabilistic EV + slight switch friction
+    // 70% Expectimax + 30% Minimax blend + smooth probabilistic EV + slight switch/turtle friction
     const probBonus = computeFractionalProbBonus(state, actor, target, myAct);
     const switchFriction = myAct.kind === 'switch' ? -7 : 0;
+    const guardFriction = (myAct.kind === 'guard' && actor.hp / actor.maxHp > 0.65 && actor.tk >= 30) ? -5 : 0;
     const tinyNoise = nextStateRandom(state) * 1.5;
-    const combined = (0.70 * expectedVal) + (0.30 * worstVal) + probBonus + switchFriction + tinyNoise;
+    const combined = (0.70 * expectedVal) + (0.30 * worstVal) + probBonus + switchFriction + guardFriction + tinyNoise;
 
     if (combined > bestCombined) {
       bestCombined = combined;
@@ -437,8 +507,8 @@ export function chooseAiAction(state, side = 'enemy', difficulty = 'normal') {
     }
   }
 
-  const candidates = [...actor.agent.skills, GUARD_ACTION].filter(a => canUseAction(actor, a).ok);
-  if (candidates.length === 0) return actor.agent.skills[0];
+  const candidates = [...getEffectiveSkills(actor), GUARD_ACTION].filter(a => canUseAction(actor, a).ok);
+  if (candidates.length === 0) return getEffectiveSkill(actor, 0) || actor.agent.skills[0];
 
   if (difficulty === 'easy') {
     const attackSkills = candidates.filter(a => a.kind !== 'guard');
@@ -455,4 +525,203 @@ export function chooseAiAction(state, side = 'enemy', difficulty = 'normal') {
 
   scored.sort((a, b) => b.score - a.score);
   return scored[0].action;
+}
+
+// ==================== v4.0 AI MCP PLUGIN SELECTION ====================
+function scorePluginPairHeuristic(state, side, skillIdx, pluginId) {
+  const actor = state.fighters[side];
+  const oppSide = side === 'player' ? 'enemy' : 'player';
+  const target = state.fighters[oppSide];
+  const baseSkill = actor.agent.skills[skillIdx];
+  if (!baseSkill) return -999;
+
+  const actorSpd = getStat(actor, 'spd');
+  const targetSpd = getStat(target, 'spd');
+  const actorSlower = actorSpd < targetSpd;
+  const hpRatio = actor.hp / actor.maxHp;
+  const oppHpRatio = target.hp / target.maxHp;
+  const baseCost = baseSkill.cost || 0;
+  const basePower = baseSkill.power || 0;
+  const typeMult = baseSkill.type ? getTypeMultiplier(baseSkill.type, target.agent.type, state.isTeam3v3) : 1.0;
+
+  let score = 15;
+  switch (pluginId) {
+    case 'turbo_priority': {
+      score += basePower * 0.30;
+      if (actorSlower) score += 28;
+      if ((baseSkill.priority || 0) >= 1) score += 16;
+      if (oppHpRatio < 0.45 || hpRatio < 0.45) score += 14;
+      if (baseCost >= 25 && baseCost <= 35) score += 10;
+      score *= Math.max(0.85, typeMult);
+      break;
+    }
+    case 'parallel_thread': {
+      score += basePower * 0.34;
+      if (target.approval || target.agent.skills.some(s => s.effects?.selfApproval)) score += 16;
+      if (actor.agent.passive.id === 'wide_research') score += 18;
+      if (baseCost >= 25 && baseCost <= 35) score += 8;
+      score *= Math.max(0.85, typeMult);
+      break;
+    }
+    case 'prompt_cache': {
+      if (baseCost >= 50) score += 44 + (actor.tk < 55 ? 12 : 4);
+      else if (baseCost >= 30) score += 36;
+      else if (baseCost >= 20) score += 26;
+      else if (baseCost === 0) score += 38 + (actor.tk < 45 ? 14 : 4);
+      break;
+    }
+    case 'guardrail_counter': {
+      if (baseSkill.kind === 'attack' || baseSkill.kind === 'copy') {
+        score += actorSlower ? (basePower * 0.30 + 28) : (basePower * 0.14 - 8);
+      } else {
+        score += (actorSlower ? 22 : 4) + (hpRatio < 0.65 ? 10 : 0);
+      }
+      break;
+    }
+    case 'glitch_payload': {
+      score += basePower * 0.30;
+      if (!baseSkill.effects?.status) score += 22;
+      if (target.debuff || actor.agent.skills.some(s => s.effects?.bonusIfDebuffed)) score += 16;
+      if (baseCost <= 35) score += 12;
+      score *= Math.max(0.85, typeMult);
+      break;
+    }
+    case 'siphon_webhook': {
+      score += basePower * 0.28 + (1 - hpRatio) * 26;
+      if (target.tk >= 25) score += 10;
+      if (baseCost >= 25) score += 4;
+      score *= Math.max(0.85, typeMult);
+      break;
+    }
+    case 'overclock_burst': {
+      score += basePower * 0.36;
+      if (hpRatio > 0.55) score += 14;
+      else if (hpRatio < 0.30) score -= 24;
+      if (baseCost >= 25 && baseCost <= 35 && actor.tk >= baseCost + 10) score += 14;
+      else if (baseCost >= 50) score -= 10;
+      if (target.modTimers.some(m => m.stat === 'def' && m.val > 0)) score += 14;
+      score *= Math.max(0.85, typeMult);
+      break;
+    }
+    case 'mirror_sandbox': {
+      if (baseCost === 0) score += 30;
+      else score += 20;
+      if (actor.debuff) score += 22;
+      if (!actor.approval) score += 14;
+      if (target.agent.skills.some(s => s.effects?.status)) score += 8;
+      break;
+    }
+    default:
+      break;
+  }
+
+  return score;
+}
+
+export function chooseAiPluginInstall(state, side = 'enemy', difficulty = 'normal') {
+  if (!state || state.winner || !state.fighters?.[side]) return null;
+  if ((state.cp?.[side] || 0) < PLUGIN_INSTALL_COST) return null;
+  if ((state.pluginsInstalledCount?.[side] || 0) >= getMaxPluginsAllowed(state)) return null;
+
+  const draft = ensurePluginDraft(state, side);
+  if (!draft || draft.length === 0) return null;
+
+  const fighter = state.fighters[side];
+  const validPairs = [];
+  for (let d = 0; d < draft.length; d++) {
+    const pluginId = draft[d];
+    for (let s = 0; s < fighter.agent.skills.length; s++) {
+      if (canInstallPlugin(state, side, s, pluginId).ok) {
+        validPairs.push({ skillIdx: s, pluginId });
+      }
+    }
+  }
+  if (validPairs.length === 0) return null;
+
+  if (difficulty === 'easy') {
+    if (nextStateRandom(state) < 0.50) return null;
+    return validPairs[Math.floor(nextStateRandom(state) * validPairs.length)];
+  }
+
+  if (difficulty !== 'hard') {
+    let best = validPairs[0];
+    let bestScore = -Infinity;
+    for (let i = 0; i < validPairs.length; i++) {
+      const pair = validPairs[i];
+      const sc = scorePluginPairHeuristic(state, side, pair.skillIdx, pair.pluginId) + nextStateRandom(state) * 4;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = pair;
+      }
+    }
+    return best;
+  }
+
+  // Hard difficulty: Fast Expectimax rollout across top valid (plugin, skill) candidates
+  const oppSide = side === 'player' ? 'enemy' : 'player';
+  const oppThreat = getBestIncomingThreat(state, state.fighters[oppSide], fighter);
+  const oppCandidates = buildCandidates(state, oppSide, false);
+  let oppBestAct = oppCandidates[0] || state.fighters[oppSide].agent.skills[0];
+  let oppBestScore = -Infinity;
+  for (let i = 0; i < oppCandidates.length; i++) {
+    const sc = scoreActionFast(state, oppSide, oppCandidates[i], 'hard', oppThreat);
+    if (sc > oppBestScore) {
+      oppBestScore = sc;
+      oppBestAct = oppCandidates[i];
+    }
+  }
+
+  // Prune to at most 9 highest-heuristic pairs to guarantee < 0.5ms latency
+  let evalPairs = validPairs.map(pair => ({
+    ...pair,
+    heur: scorePluginPairHeuristic(state, side, pair.skillIdx, pair.pluginId)
+  }));
+  if (evalPairs.length > 9) {
+    evalPairs.sort((a, b) => b.heur - a.heur);
+    evalPairs = evalPairs.slice(0, 9);
+  }
+
+  const rolloutVal = side === 'player' ? 0.505 : 0.495;
+  const rolloutRng = () => rolloutVal;
+  const turnOpts = state.isTeam3v3 ? { autoSwitch: chooseAiSwitchTarget } : {};
+
+  let bestPair = evalPairs[0];
+  let bestCombined = -Infinity;
+
+  for (let i = 0; i < evalPairs.length; i++) {
+    const cand = evalPairs[i];
+    const sim = cloneBattleState(state, { rng: rolloutRng });
+    const res = installSkillPlugin(sim, side, cand.skillIdx, cand.pluginId);
+    if (!res.ok) continue;
+
+    // Pick best immediate action under the installed plugin
+    const mySimThreat = getBestIncomingThreat(sim, sim.fighters[side], sim.fighters[oppSide]);
+    const mySimCands = buildCandidates(sim, side, false);
+    let myBestAct = mySimCands[0] || getEffectiveSkill(sim.fighters[side], 0);
+    let myBestActScore = -Infinity;
+    for (let j = 0; j < mySimCands.length; j++) {
+      const sc = scoreActionFast(sim, side, mySimCands[j], 'hard', mySimThreat);
+      if (sc > myBestActScore) {
+        myBestActScore = sc;
+        myBestAct = mySimCands[j];
+      }
+    }
+
+    if (side === 'player') {
+      resolveTurn(sim, myBestAct, oppBestAct, turnOpts);
+    } else {
+      resolveTurn(sim, oppBestAct, myBestAct, turnOpts);
+    }
+
+    // Blend 1-turn Expectimax outcome + smooth prob EV + long-term plugin synergy heuristic
+    const rolloutScore = evaluateBattleState(sim, side);
+    const probBonus = computeFractionalProbBonus(state, fighter, state.fighters[oppSide], myBestAct);
+    const combined = rolloutScore + probBonus + (cand.heur * 0.55) + nextStateRandom(state) * 1.0;
+    if (combined > bestCombined) {
+      bestCombined = combined;
+      bestPair = cand;
+    }
+  }
+
+  return { skillIdx: bestPair.skillIdx, pluginId: bestPair.pluginId };
 }

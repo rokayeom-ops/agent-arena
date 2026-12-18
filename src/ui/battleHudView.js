@@ -1,11 +1,19 @@
 import { TYPES, STATUSES, getTypeMultiplier } from '../data/types.js';
 import { AGENT_MAP } from '../data/agents.js';
 import {
+  MAX_CP,
+  PLUGIN_INSTALL_COST,
+  PLUGIN_MAP,
+  getEffectiveSkill,
+  getInstalledPlugin
+} from '../data/plugins.js';
+import {
   GUARD_ACTION,
   canUseAction,
   getEffectiveSkillCost,
   getStat,
-  getAliveBench
+  getAliveBench,
+  getMaxPluginsAllowed
 } from '../engine/battleEngine.js';
 import { audio } from '../audio/synthAudio.js';
 import { escapeHtml, getThumbUrl, renderThumbImg } from './appStore.js';
@@ -56,7 +64,7 @@ export class BattleHudView {
       const buffs = [];
       if (this.store.tourney.maxHpBonusPct > 0) buffs.push(`💚HP+${this.store.tourney.maxHpBonusPct}%`);
       if (this.store.tourney.atkBonusPct > 0) buffs.push(`⚔️+${this.store.tourney.atkBonusPct}%`);
-      if (this.store.tourney.nextShield) buffs.push('🛡️실드');
+      if (this.store.tourney.nextShield) buffs.push('🔌프리차지');
       const buffTxt = buffs.length ? ` · ${buffs.join(' ')}` : '';
       bar.innerHTML = `<span>🏆 ROUND ${r} / 5 ${r === 5 ? '· 👑 FINAL BOSS' : ''}${buffTxt}</span>`;
     } else if (m === 'team3v3') {
@@ -162,6 +170,15 @@ export class BattleHudView {
             <div class="bar-fill tk hud-tk-fill" style="width:${tkPct}%;"></div>
           </div>
         </div>
+        <div class="cp-row" title="컴퓨트 포인트 (2 CP 달성 시 스킬 플러그인 핫플러그 장착 가능)">
+          <span class="cp-label">⚡ CP</span>
+          <div class="cp-pips">
+            <span class="cp-pip"></span>
+            <span class="cp-pip"></span>
+            <span class="cp-pip"></span>
+          </div>
+          <span class="cp-count">0/${MAX_CP}</span>
+        </div>
         <div class="status-row"></div>
       `;
 
@@ -176,6 +193,9 @@ export class BattleHudView {
         hpFillEl: el.querySelector('.hud-hp-fill'),
         tkTextEl: el.querySelector('.hud-tk-text'),
         tkFillEl: el.querySelector('.hud-tk-fill'),
+        cpRowEl: el.querySelector('.cp-row'),
+        cpPipEls: Array.from(el.querySelectorAll('.cp-pip')),
+        cpCountEl: el.querySelector('.cp-count'),
         statusRowEl: el.querySelector('.status-row'),
         ballEls: isTeam3v3 ? Array.from(el.querySelectorAll('.team-balls .tball')) : [],
         lastBadgesHtml: ''
@@ -217,6 +237,20 @@ export class BattleHudView {
     if (cache.tkTextEl.textContent !== nextTkText) cache.tkTextEl.textContent = nextTkText;
     cache.tkFillEl.style.width = `${tkPct}%`;
 
+    // Patch CP 3-pip micro-gauge in place
+    if (cache.cpRowEl && cache.cpCountEl) {
+      const cp = Math.max(0, Math.min(MAX_CP, Number(state?.cp?.[f.side]) || 0));
+      const installs = Number(state?.pluginsInstalledCount?.[f.side]) || 0;
+      const maxInstalls = getMaxPluginsAllowed(state);
+      const cpReady = cp >= PLUGIN_INSTALL_COST && installs < maxInstalls;
+      cache.cpRowEl.classList.toggle('cp-ready', cpReady);
+      for (let i = 0; i < cache.cpPipEls.length; i++) {
+        cache.cpPipEls[i].classList.toggle('filled', i < cp);
+      }
+      const nextCpText = `${cp}/${MAX_CP}`;
+      if (cache.cpCountEl.textContent !== nextCpText) cache.cpCountEl.textContent = nextCpText;
+    }
+
     // Patch bench pips in place
     if (isTeam3v3 && cache.ballEls.length > 0) {
       const team = state.teams[f.side];
@@ -233,6 +267,7 @@ export class BattleHudView {
     const badges = [];
     if (f.approval) badges.push('<span class="st-badge" style="color:#38bdf8;border-color:#38bdf8;">🛡️ 승인 대기</span>');
     if (f.guarding) badges.push('<span class="st-badge" style="color:#67e8f9;border-color:#00f0ff;">🛡️ 방어 태세</span>');
+    if (f.guardCounterReady) badges.push('<span class="st-badge guard-counter-badge">🔥 반격 +15%</span>');
     if (f.debuff) {
       const st = STATUSES[f.debuff.id];
       badges.push(`<span class="st-badge" style="color:${st.color};border-color:${st.color};">${st.icon} ${st.name} (${f.debuff.turns}턴)</span>`);
@@ -257,7 +292,9 @@ export class BattleHudView {
     const state = this.store.battleState;
     if (!state) return;
     const isMulti = this.store.mode === 'multi';
-    const side = isMulti ? this.store.activeSide : 'player';
+    const side = isMulti
+      ? (this.store.p1PendingAction ? 'enemy' : (this.store.activeSide || 'player'))
+      : 'player';
     const oppSide = side === 'player' ? 'enemy' : 'player';
     const p = state.fighters[side];
     const e = state.fighters[oppSide];
@@ -277,7 +314,7 @@ export class BattleHudView {
         banner.className = `dock-turn-banner ${side === 'player' ? 'p1' : 'p2'}`;
         banner.innerHTML = `
           <span>${side === 'player' ? '🔵 1P TURN' : '🔴 2P TURN'} · ${escapeHtml(p.agent.name)}</span>
-          <span>보유 토큰: ${p.tk} / ${p.maxTk} TK</span>
+          <span>토큰 ${p.tk}/${p.maxTk} TK · ⚡ CP ${state.cp?.[side] || 0}/${MAX_CP}</span>
         `;
       } else {
         banner.classList.add('hidden');
@@ -287,24 +324,27 @@ export class BattleHudView {
     const isP2Turn = isMulti && side === 'enemy';
     const keyCaps = isP2Turn ? ['U', 'I', 'O', 'P'] : ['1', '2', '3', '4'];
     const guardCap = isP2Turn ? '[' : '5';
+    const pluginCap = isP2Turn ? ']' : 'P';
 
     if (tooltip) {
       tooltip.textContent = isP2Turn
-        ? '🔴 2P 차례: 스킬에 마우스를 올리거나 키보드 U·I·O·P·[ 로 즉시 사용할 수 있습니다.'
-        : '스킬에 마우스를 올리거나 키보드 1~5로 즉시 사용할 수 있습니다.';
+        ? '🔴 2P 차례: 스킬에 마우스를 올리거나 키보드 U·I·O·P·[·] 로 즉시 사용할 수 있습니다.'
+        : '스킬에 마우스를 올리거나 키보드 1~5·P(플러그인)로 즉시 사용할 수 있습니다.';
     }
 
     if (grid) {
-      grid.innerHTML = p.agent.skills.map((s, idx) => {
-        const check = canUseAction(p, s);
-        const cost = getEffectiveSkillCost(p, s);
-        const effectiveCopySkill = s.kind === 'copy' ? e.lastAttackSkill : null;
-        const effType = effectiveCopySkill ? effectiveCopySkill.type : s.type;
+      grid.innerHTML = p.agent.skills.map((baseSkill, idx) => {
+        const eff = getEffectiveSkill(p, idx) || baseSkill;
+        const plugin = getInstalledPlugin(p, idx);
+        const check = canUseAction(p, eff);
+        const cost = getEffectiveSkillCost(p, eff);
+        const effectiveCopySkill = eff.kind === 'copy' ? e.lastAttackSkill : null;
+        const effType = effectiveCopySkill ? effectiveCopySkill.type : eff.type;
         const st = TYPES[effType] || TYPES[p.agent.type];
-        const mult = (s.kind === 'attack' || s.kind === 'copy')
+        const mult = (eff.kind === 'attack' || eff.kind === 'copy')
           ? getTypeMultiplier(effType, e.agent.type, state.isTeam3v3)
           : 1.0;
-        const isStab = (s.kind === 'attack' || s.kind === 'copy') && effType === p.agent.type;
+        const isStab = (eff.kind === 'attack' || eff.kind === 'copy') && effType === p.agent.type;
         const effHtml = mult > 1
           ? `<span class="eff-badge eff-super">${mult}x 굉장!</span>`
           : mult < 1
@@ -312,40 +352,57 @@ export class BattleHudView {
             : isStab
               ? '<span class="eff-badge eff-stab">자속 1.15x</span>'
               : '';
-        const prioTag = (s.priority || 0) >= 1
-          ? `<span class="eff-badge eff-prio">${isMulti ? '🎯 치명+15%' : `⚡ 선제 +${s.priority}`}</span>`
+        const prioTag = (eff.priority || 0) >= 1
+          ? `<span class="eff-badge eff-prio">⚡ 선제 +${eff.priority}</span>`
           : '';
-        const powText = s.kind === 'support'
+        const hitsCount = eff.hits || 1;
+        const powText = eff.kind === 'support'
           ? '보조/버프'
-          : s.kind === 'copy'
+          : eff.kind === 'copy'
             ? (effectiveCopySkill ? `복제: ${escapeHtml(effectiveCopySkill.name.replace(/^\[복제\]\s*/, ''))}` : '복제 · 위력 65')
-            : `위력 ${s.power}${s.hits ? '×' + s.hits : ''}`;
-        const ultReady = check.ok && s.intensity === 'ultimate' ? ' ult-ready' : '';
+            : (hitsCount > 1 ? `위력 ${hitsCount}×${eff.power}` : `위력 ${eff.power}`);
+        const chargeTag = plugin?.id === 'prompt_cache' && cost === 0 && eff.chargeTk > 0
+          ? `<span class="eff-badge eff-stab">+${eff.chargeTk} TK</span>`
+          : '';
+        const pluginChip = plugin
+          ? `<span class="sb-plugin-chip" style="border-color:${plugin.color}99;color:${plugin.glow};background:${plugin.color}24;">${escapeHtml(plugin.badge)}</span>`
+          : '';
+        const ultReady = check.ok && eff.intensity === 'ultimate' ? ' ult-ready' : '';
+        const hasPluginCls = plugin ? ' has-plugin' : '';
+        const inlineStyle = `border-left-color:${st.color};${plugin ? `--plugin-col:${plugin.color};` : ''}`;
         return `
-          <button type="button" class="skill-btn${ultReady}" data-idx="${idx}" data-color="${st.color}" style="border-left-color:${st.color};" ${check.ok ? '' : 'disabled'}>
+          <button type="button" class="skill-btn${ultReady}${hasPluginCls}" data-idx="${idx}" data-color="${st.color}" style="${inlineStyle}" ${check.ok ? '' : 'disabled'}>
             <div class="sb-top">
-              <span class="sb-name">${st.icon} ${escapeHtml(s.name)} <kbd class="kbd-hint">${keyCaps[idx]}</kbd></span>
+              <span class="sb-name">${st.icon} ${escapeHtml(eff.name)} <kbd class="kbd-hint">${keyCaps[idx]}</kbd></span>
+              ${pluginChip}
               <span class="sb-cost ${cost === 0 ? 'free' : ''}">${cost === 0 ? '0 TK' : cost + ' TK'}</span>
             </div>
             <div class="sb-meta">
               <span>${powText}</span>
               ${effHtml}
               ${prioTag}
+              ${chargeTag}
               ${!check.ok ? `<span style="color:#fca5a5;font-weight:700;">${escapeHtml(check.reason)}</span>` : ''}
             </div>
-            <div class="sb-mobile-desc">${escapeHtml(s.desc)}</div>
+            <div class="sb-mobile-desc">${escapeHtml(eff.desc)}${plugin ? ` · 🔌 ${escapeHtml(plugin.name)}: ${escapeHtml(plugin.desc)}` : ''}</div>
           </button>
         `;
       }).join('');
 
       grid.querySelectorAll('.skill-btn').forEach((btn) => {
-        const skill = p.agent.skills[Number(btn.dataset.idx)];
+        const idx = Number(btn.dataset.idx);
+        const eff = getEffectiveSkill(p, idx) || p.agent.skills[idx];
+        const plugin = getInstalledPlugin(p, idx);
         btn.addEventListener('mouseenter', () => {
-          if (tooltip) tooltip.textContent = `[${skill.name}] ${skill.desc}`;
+          if (tooltip) {
+            tooltip.textContent = plugin
+              ? `[${eff.name} · ${plugin.badge}] ${eff.desc} | 🔌 ${plugin.name}: ${plugin.desc}`
+              : `[${eff.name}] ${eff.desc}`;
+          }
         });
         btn.addEventListener('click', () => {
           if (this.store.busy) return;
-          onAction?.(skill);
+          onAction?.(eff);
         });
       });
     }
@@ -357,9 +414,44 @@ export class BattleHudView {
       const guardTitle = guardBtn.querySelector('.guard-title');
       const guardSub = guardBtn.querySelector('.guard-sub');
       if (guardTitle) guardTitle.innerHTML = `🛡️ 방어 &amp; 충전 <kbd class="kbd-hint">${guardCap}</kbd>`;
-      if (guardSub) guardSub.textContent = isMulti ? '다음 피격 -40% · +25 TK' : '선제 +2 · 피해 -40% · +25 TK';
+      if (guardSub) guardSub.textContent = isMulti ? '피해 -40% · +25 TK · 반격' : '선제 +2 · 피해 -40% · +25 TK';
       guardBtn.onmouseenter = () => {
         if (tooltip) tooltip.textContent = guardCheck.ok ? GUARD_ACTION.desc : `사용 불가: ${guardCheck.reason}`;
+      };
+    }
+
+    // v4.0 MCP Plugin Hot-Plug Button
+    const pluginBtn = document.getElementById('btnPlugin');
+    const pluginSub = document.getElementById('btnPluginSub');
+    if (pluginBtn) {
+      const cp = Number(state.cp?.[side]) || 0;
+      const installed = Number(state.pluginsInstalledCount?.[side]) || 0;
+      const maxAllowed = getMaxPluginsAllowed(state);
+      const pluginTitle = pluginBtn.querySelector('.guard-title');
+      if (pluginTitle) {
+        pluginTitle.innerHTML = `🔌 플러그인 <kbd class="kbd-hint">${pluginCap}</kbd>`;
+      }
+      if (installed >= maxAllowed) {
+        pluginBtn.disabled = true;
+        pluginBtn.classList.remove('plugin-ready');
+        if (pluginSub) pluginSub.textContent = `장착 완료 (${installed}/${maxAllowed})`;
+      } else if (cp >= PLUGIN_INSTALL_COST) {
+        pluginBtn.disabled = false;
+        pluginBtn.classList.add('plugin-ready');
+        if (pluginSub) pluginSub.textContent = `⚡ 장착 가능! (${installed}/${maxAllowed})`;
+      } else {
+        pluginBtn.disabled = true;
+        pluginBtn.classList.remove('plugin-ready');
+        if (pluginSub) pluginSub.textContent = `⚡ ${cp}/${PLUGIN_INSTALL_COST} 충전 (${installed}/${maxAllowed})`;
+      }
+      pluginBtn.onmouseenter = () => {
+        if (tooltip) {
+          tooltip.textContent = installed >= maxAllowed
+            ? `이번 전투의 MCP 플러그인 최대 장착 한도(${maxAllowed}회)에 도달했습니다.`
+            : cp >= PLUGIN_INSTALL_COST
+              ? `⚡ ${PLUGIN_INSTALL_COST} CP 소모 (턴 소모 없음!) — 3택1 MCP 플러그인을 내 스킬에 즉시 핫플러그 장착합니다.`
+              : `⚡ CP ${PLUGIN_INSTALL_COST}칸 도달 시 턴 소모 없이 스킬을 영구 강화하는 MCP 플러그인을 장착할 수 있습니다. (현재 ${cp}/${PLUGIN_INSTALL_COST})`;
+        }
       };
     }
 
@@ -414,7 +506,7 @@ export class BattleHudView {
   }
 
   // ==================== ACTION CALLOUT & LAST-ACTION STRIP ====================
-  showActionCallout(side, orderText, agent, action) {
+  showActionCallout(side, orderText, agent, action, { isCounter = false } = {}) {
     this.store.actingSide = side;
     this.store.calloutResults = [];
     const el = document.getElementById('actionCallout');
@@ -434,9 +526,17 @@ export class BattleHudView {
     const acActor = document.getElementById('acActor');
     const acSkill = document.getElementById('acSkill');
     const acResult = document.getElementById('acResult');
-    if (acOrder) acOrder.textContent = orderText;
+    if (acOrder) {
+      acOrder.textContent = isCounter && !String(orderText).includes('반격')
+        ? `${orderText} · 🔥 반격`
+        : orderText;
+      acOrder.classList.toggle('is-counter', Boolean(isCounter));
+    }
     if (acActor) acActor.textContent = `${sideTag} ${agent.name}`;
-    if (acSkill) acSkill.textContent = `${stIcon} 【${action.name}】`;
+    const badgeTag = action?.plugin?.badge
+      ? ` [${action.plugin.badge}]`
+      : (action?.pluginId && PLUGIN_MAP[action.pluginId] ? ` [${PLUGIN_MAP[action.pluginId].badge}]` : '');
+    if (acSkill) acSkill.textContent = `${stIcon} 【${action.name}】${badgeTag}`;
     if (acResult) {
       acResult.textContent = action.kind === 'switch'
         ? '벤치 에이전트 투입 중...'
@@ -455,7 +555,10 @@ export class BattleHudView {
     const acSkillEl = document.getElementById('acSkill');
     if (acSkillEl && skill?.name) {
       const stIcon = TYPES[skill.type]?.icon || TYPES[agent?.type]?.icon || '⚡';
-      acSkillEl.textContent = `${stIcon} 【${skill.name}】`;
+      const badgeTag = skill?.plugin?.badge
+        ? ` [${skill.plugin.badge}]`
+        : (skill?.pluginId && PLUGIN_MAP[skill.pluginId] ? ` [${PLUGIN_MAP[skill.pluginId].badge}]` : '');
+      acSkillEl.textContent = `${stIcon} 【${skill.name}】${badgeTag}`;
     }
   }
 
@@ -542,6 +645,31 @@ export class BattleHudView {
     div.textContent = `“${quote}”`;
     overlay.appendChild(div);
     setTimeout(() => div.remove(), 1700);
+  }
+
+  spawnDamagePopup(side, totalDamage, { crit = false, typeMult = 1.0, isCounter = false } = {}) {
+    const pCls = crit ? 'crit' : typeMult > 1 ? 'super' : typeMult < 1 ? 'weak' : 'normal';
+    const sub = crit ? 'CRITICAL!' : typeMult > 1 ? '효과 굉장!' : typeMult < 1 ? '효과 별로' : '';
+    const counterPrefix = isCounter ? 'COUNTER!' : '';
+    const displaySub = [sub, counterPrefix].filter(Boolean).join(' · ');
+
+    if (!this.store.battleState) return { pCls, sub: displaySub };
+    const overlay = document.getElementById('fxOverlay');
+    if (!overlay) return { pCls, sub: displaySub };
+
+    const pt = this.arena.projectToScreen(side, 'top');
+    const { w, minY, maxY } = this._getSafePopupBounds();
+    const div = document.createElement('div');
+    div.className = `dmg-popup ${pCls}`;
+    const clampedX = Math.max(70, Math.min(w - 70, pt.x + (Math.random() - 0.5) * 24));
+    const clampedY = Math.max(minY, Math.min(maxY, pt.y));
+    div.style.left = `${clampedX}px`;
+    div.style.top = `${clampedY}px`;
+    const counterBadge = isCounter ? '<span class="dmg-counter-tag">🔥 COUNTER!</span><br/>' : '';
+    div.innerHTML = `${counterBadge}${escapeHtml(`-${totalDamage}`)}${sub ? `<span class="sub-tag">${escapeHtml(sub)}</span>` : ''}`;
+    overlay.appendChild(div);
+    setTimeout(() => div.remove(), 1100);
+    return { pCls, sub: displaySub };
   }
 
   spawnPopup(side, text, cls = 'normal', subText = '') {

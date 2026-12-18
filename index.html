@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>AGENT ARENA v3.5 — 20종 AI 에이전트 3D 배틀</title>
+  <title>AGENT ARENA v4.0 — 20종 AI 에이전트 3D 배틀</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230a1022'/><text x='32' y='35' dominant-baseline='middle' text-anchor='middle' font-size='40'>⚡</text></svg>" />
   <link rel="stylesheet" href="./styles.css" />
@@ -56,7 +56,7 @@
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v3.5</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v4.0</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
@@ -233,12 +233,16 @@
               <span class="guard-title">🛡️ 방어 &amp; 충전 <kbd class="kbd-hint">5</kbd></span>
               <span class="guard-sub">선제 +2 · 피해 -40% · +25 TK</span>
             </button>
+            <button type="button" class="plugin-btn" id="btnPlugin" disabled>
+              <span class="guard-title">🔌 플러그인 <kbd class="kbd-hint">P</kbd></span>
+              <span class="guard-sub" id="btnPluginSub">⚡ 0/2 충전</span>
+            </button>
             <button class="switch-btn hidden" id="btnSwitch">
               <span class="guard-title">🔄 교체 <kbd class="kbd-hint">S</kbd></span>
               <span class="guard-sub">벤치 투입</span>
             </button>
           </div>
-          <div class="skill-tooltip" id="skillTooltip">스킬에 마우스를 올리거나 키보드 1~5로 즉시 사용할 수 있습니다.</div>
+          <div class="skill-tooltip" id="skillTooltip">스킬에 마우스를 올리거나 키보드 1~5·P로 즉시 사용할 수 있습니다.</div>
         </div>
       </div>
     </section>
@@ -271,6 +275,28 @@
       </div>
     </div>
 
+    <!-- ==================== v4.0 MCP PLUGIN HOT-PLUG MODAL ==================== -->
+    <div id="pluginModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pluginModalTitle">
+      <div class="modal-card plugin-card">
+        <div class="modal-head">
+          <h2 id="pluginModalTitle">🔌 MCP 스킬 플러그인 핫플러그</h2>
+          <button type="button" class="util-btn" id="btnClosePluginModal" aria-label="플러그인 창 닫기">✕</button>
+        </div>
+        <div class="plugin-modal-body">
+          <div class="plugin-modal-meta" id="pluginModalMeta"></div>
+          <div class="plugin-step-label">STEP 1 · 드래프트 플러그인 1개 선택 (3택1 · 턴 소모 없음)</div>
+          <div class="plugin-draft-grid" id="pluginDraftGrid"></div>
+          <div class="plugin-step-label">STEP 2 · 강화할 스킬 슬롯 선택 (영구 변형)</div>
+          <div class="plugin-skill-grid" id="pluginSkillGrid"></div>
+          <div class="plugin-preview-bar hidden" id="pluginPreviewBar"></div>
+        </div>
+        <div class="plugin-modal-footer">
+          <button type="button" class="ghost-btn" id="btnCancelPlugin">취소</button>
+          <button type="button" class="start-btn" id="btnConfirmPlugin" disabled>⚡ 플러그인 장착 완료</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== RESULT MODAL ==================== -->
     <div id="resultModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="resultBanner">
       <div class="modal-card result-card">
@@ -290,8 +316,8 @@
               <span>토너먼트 ATK +12% 누적</span>
             </button>
             <button class="tr-btn" data-reward="shield">
-              <strong>🛡️ 프로토콜 실드</strong>
-              <span>다음 판 약점 무효 + 보호막</span>
+              <strong>🔌 프리차지 코어</strong>
+              <span>개전 +1 CP · 🛡️ 승인 대기</span>
             </button>
           </div>
         </div>
@@ -325,7 +351,7 @@
             <div class="tut-num">STEP 2 / 3 · 토큰(TK)과 방어 심리전</div>
             <h3>0 TK 기본기로 모으고 궁극기로 끝내세요!</h3>
             <p>매 턴 <strong>+15 TK</strong>가 자동 회복됩니다. 상대가 55 TK 궁극기를 노릴 땐 <strong>🛡️ 방어 &amp; 충전 (피해 -40%, +25 TK)</strong>으로 받아치세요!</p>
-            <p class="tut-sub">PC에서는 키보드 <strong>1~4(스킬) · 5/Space(방어) · S(교체)</strong> 단축키로 쾌적하게 플레이할 수 있습니다.</p>
+            <p class="tut-sub">PC에서는 키보드 <strong>1~4(스킬) · 5/Space(방어) · P(플러그인) · S(교체)</strong> 단축키로 쾌적하게 플레이할 수 있습니다.</p>
           </div>
           <div class="tut-slide hidden" data-step="2">
             <div class="tut-num">STEP 3 / 3 · 4가지 배틀 모드</div>
@@ -362,7 +388,7 @@
           <div class="mixer-label"><span>전투·UI 효과음 (SFX)</span><span id="sfxVolVal">80%</span></div>
           <input type="range" id="sfxVolSlider" class="cyber-slider" min="0" max="100" value="80" aria-label="효과음 볼륨" />
         </div>
-        <div class="track-preview-title">사운드트랙 미리듣기 (자체 합성 25종 WAV 내장)</div>
+        <div class="track-preview-title">사운드트랙 미리듣기 (자체 합성 27종 WAV 내장)</div>
         <div class="track-preview-grid" id="trackPreviewGrid">
           <button class="mini-btn" data-track="lobby">🌌 로비 테마</button>
           <button class="mini-btn" data-track="battle">⚔️ 결투 테마</button>
@@ -419,11 +445,13 @@
         <div class="codex-tabs" id="codexTabs" role="tablist">
           <button type="button" class="codex-tab active" data-ctab="agents" role="tab" aria-selected="true">에이전트 도감 · 전적 (20)</button>
           <button type="button" class="codex-tab" data-ctab="synergies" role="tab" aria-selected="false">3vs3 팀 시너지 (5)</button>
-          <button type="button" class="codex-tab" data-ctab="achievements" role="tab" aria-selected="false">업적 (10)</button>
+          <button type="button" class="codex-tab" data-ctab="plugins" role="tab" aria-selected="false">MCP 플러그인 (8)</button>
+          <button type="button" class="codex-tab" data-ctab="achievements" role="tab" aria-selected="false">업적 (14)</button>
         </div>
         <div class="codex-body">
           <div class="codex-panel" id="codexTabAgents"></div>
           <div class="codex-panel hidden" id="codexTabSynergies"></div>
+          <div class="codex-panel hidden" id="codexTabPlugins"></div>
           <div class="codex-panel hidden" id="codexTabAchievements"></div>
         </div>
         <div class="codex-footer">

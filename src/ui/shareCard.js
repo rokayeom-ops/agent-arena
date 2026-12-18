@@ -145,6 +145,36 @@ function drawMonogramFallback(ctx, agent, x, y, size) {
   ctx.textBaseline = 'alphabetic';
 }
 
+function normalizePluginChip(entry) {
+  if (!entry) return null;
+  if (typeof entry === 'string') {
+    const text = entry.trim();
+    if (!text) return null;
+    return { text, color: '#38bdf8', glow: '#e0f2fe' };
+  }
+  if (typeof entry !== 'object') return null;
+  const icon = entry.icon ? String(entry.icon).trim() : '';
+  const rawLabel = entry.name
+    ? String(entry.name).trim()
+    : entry.badge
+      ? String(entry.badge).trim()
+      : '';
+  let text = '';
+  if (rawLabel) {
+    text = icon && !rawLabel.startsWith(icon) ? `${icon} ${rawLabel}` : rawLabel;
+  } else if (icon) {
+    text = icon;
+  }
+  if (!text) return null;
+  const color = typeof entry.color === 'string' && entry.color.trim() ? entry.color.trim() : '#38bdf8';
+  const glow = typeof entry.glow === 'string' && entry.glow.trim() ? entry.glow.trim() : '#f8fafc';
+  return { text, color, glow };
+}
+
+function hexWithAlpha(color, alphaHex, fallbackRgba) {
+  return /^#[0-9a-fA-F]{6}$/.test(color) ? `${color}${alphaHex}` : fallbackRgba;
+}
+
 export async function downloadShareCard({
   modeLabel,
   headline,
@@ -154,7 +184,8 @@ export async function downloadShareCard({
   stats = [],
   isTourneyChampion = false,
   teamAgents = null,
-  activeSynergies = null
+  activeSynergies = null,
+  installedPlugins = null
 }) {
   const W = 1200, H = 630;
   const c = document.createElement('canvas');
@@ -255,9 +286,20 @@ export async function downloadShareCard({
   const synergiesList = Array.isArray(activeSynergies)
     ? activeSynergies.filter(Boolean).slice(0, 4)
     : [];
+  const pluginsList = Array.isArray(installedPlugins)
+    ? installedPlugins.map(normalizePluginChip).filter(Boolean).slice(0, 4)
+    : [];
   const hasSynergies = synergiesList.length > 0;
-  const portraitSize = hasSynergies ? 132 : 148;
-  const portraitY = (subLines > 1 ? 250 : 244) + (hasSynergies ? 0 : 12);
+  const hasPlugins = pluginsList.length > 0;
+  const portraitSize = hasSynergies && hasPlugins
+    ? (subLines > 1 ? 114 : 118)
+    : (hasSynergies || hasPlugins)
+      ? 132
+      : 148;
+  const portraitY = hasSynergies && hasPlugins
+    ? (subLines > 1 ? 242 : 236)
+    : (subLines > 1 ? 250 : 244) + ((hasSynergies || hasPlugins) ? 0 : 12);
+  const portraitNameOffset = hasSynergies && hasPlugins ? 24 : 28;
 
   const drawPortrait = (agent, img, x, y, size, borderCol, label, isLoser = false) => {
     ctx.save();
@@ -319,7 +361,7 @@ export async function downloadShareCard({
 
     ctx.fillStyle = isLoser ? '#cbd5e1' : '#f8fafc';
     ctx.textAlign = 'center';
-    fillTextFit(ctx, label, x + size / 2, y + size + 28, 280, `700 22px ${FONT_STACK}`, 14);
+    fillTextFit(ctx, label, x + size / 2, y + size + portraitNameOffset, 280, `700 ${hasSynergies && hasPlugins ? 20 : 22}px ${FONT_STACK}`, 14);
   };
 
   if (winnerAgent) {
@@ -335,8 +377,8 @@ export async function downloadShareCard({
 
   // Optional active 3vs3 synergy pills row
   if (hasSynergies) {
-    const pillY = portraitY + portraitSize + 40;
-    const pillH = 28;
+    const pillY = portraitY + portraitSize + (hasPlugins ? 36 : 40);
+    const pillH = hasPlugins ? 26 : 28;
     const pillGap = 12;
     ctx.font = `700 14px ${FONT_STACK}`;
     const pillSpecs = synergiesList.map((syn) => {
@@ -351,10 +393,10 @@ export async function downloadShareCard({
     const totalW = pillSpecs.reduce((acc, p) => acc + p.w, 0) + pillGap * Math.max(0, pillSpecs.length - 1);
     let px = (W - totalW) / 2;
     for (const ps of pillSpecs) {
-      drawRoundedRect(ctx, px, pillY, ps.w, pillH, 14);
-      ctx.fillStyle = `${ps.color}28`;
+      drawRoundedRect(ctx, px, pillY, ps.w, pillH, 13);
+      ctx.fillStyle = hexWithAlpha(ps.color, '28', 'rgba(56, 189, 248, 0.16)');
       ctx.fill();
-      ctx.strokeStyle = `${ps.color}cc`;
+      ctx.strokeStyle = hexWithAlpha(ps.color, 'cc', ps.color);
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
@@ -365,6 +407,76 @@ export async function downloadShareCard({
       ctx.textBaseline = 'alphabetic';
       px += ps.w + pillGap;
     }
+  }
+
+  // Optional installed MCP plugin chips strip centered right above the bottom stat boxes
+  if (hasPlugins) {
+    const chipY = 438;
+    const chipH = 28;
+    const chipGap = 10;
+    const prefixText = '🔌 MCP';
+    const prefixFont = `800 13px ${FONT_STACK}`;
+    const chipFont = `700 14px ${FONT_STACK}`;
+
+    ctx.font = prefixFont;
+    const prefixW = Math.ceil(ctx.measureText(prefixText).width) + 18;
+    ctx.font = chipFont;
+
+    const maxStripW = W - 140;
+    const rawMaxChipW = Math.floor((maxStripW - prefixW - chipGap * pluginsList.length) / pluginsList.length);
+    const maxChipW = Math.max(110, Math.min(230, rawMaxChipW));
+
+    const chipSpecs = pluginsList.map((pl) => {
+      const w = Math.min(maxChipW, Math.max(88, Math.ceil(ctx.measureText(pl.text).width) + 28));
+      return { ...pl, w };
+    });
+
+    const totalStripW = prefixW + chipSpecs.reduce((acc, p) => acc + p.w, 0) + chipGap * chipSpecs.length;
+    let cx = (W - totalStripW) / 2;
+
+    // Leading cyber plugin header tag
+    ctx.save();
+    drawRoundedRect(ctx, cx, chipY, prefixW, chipH, 8);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = prefixFont;
+    ctx.fillText(prefixText, cx + prefixW / 2, chipY + chipH / 2 + 1);
+    ctx.restore();
+    cx += prefixW + chipGap;
+
+    // Glowing cyber plugin chips
+    for (const pl of chipSpecs) {
+      ctx.save();
+      drawRoundedRect(ctx, cx, chipY, pl.w, chipH, 9);
+      ctx.shadowColor = hexWithAlpha(pl.color, '99', pl.color);
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = 'rgba(8, 16, 36, 0.90)';
+      ctx.fill();
+      ctx.fillStyle = hexWithAlpha(pl.color, '24', 'rgba(56, 189, 248, 0.16)');
+      ctx.fill();
+      ctx.strokeStyle = hexWithAlpha(pl.color, 'e6', pl.color);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Subtle glowing left circuit accent bar
+      ctx.fillStyle = pl.color;
+      ctx.fillRect(cx + 6, chipY + 7, 3, chipH - 14);
+
+      ctx.fillStyle = pl.glow;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      fillTextFit(ctx, pl.text, cx + pl.w / 2 + 2, chipY + chipH / 2 + 1, pl.w - 22, chipFont, 11);
+      ctx.restore();
+      cx += pl.w + chipGap;
+    }
+    ctx.textBaseline = 'alphabetic';
   }
 
   // Stat boxes along bottom
@@ -438,7 +550,14 @@ export async function downloadShareCard({
   }
 }
 
-export async function copyResultText({ modeLabel, headline, subline, stats = [], activeSynergies = null }) {
+export async function copyResultText({
+  modeLabel,
+  headline,
+  subline,
+  stats = [],
+  activeSynergies = null,
+  installedPlugins = null
+}) {
   const lines = [
     `⚔️ [AGENT ARENA · ${modeLabel}]`,
     `${headline} — ${subline}`,
@@ -450,6 +569,14 @@ export async function copyResultText({ modeLabel, headline, subline, stats = [],
       .filter(Boolean)
       .join(', ');
     if (synText) lines.push(`🔗 팀 시너지: ${synText}`);
+  }
+  if (Array.isArray(installedPlugins) && installedPlugins.length > 0) {
+    const plugText = installedPlugins
+      .map(normalizePluginChip)
+      .filter(Boolean)
+      .map(p => p.text)
+      .join(', ');
+    if (plugText) lines.push(`🔌 플러그인: ${plugText}`);
   }
   lines.push(`플레이하기: https://agent-arena-yeom6.vercel.app`);
   const txt = lines.join('\n');

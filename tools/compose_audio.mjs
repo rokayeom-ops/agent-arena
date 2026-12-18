@@ -778,7 +778,7 @@ function writeSfxWav(filename, buf, targetPeak = 0.85, fadeSec = 0.024) {
   writeWav(path.join(sfxDir, filename), buf, targetPeak);
 }
 
-// ==================== 20 STUDIO SFX RENDERERS (44.1kHz Stereo) ====================
+// ==================== 22 STUDIO SFX RENDERERS (44.1kHz Stereo) ====================
 function renderAllSfx() {
   const sr = 44100;
 
@@ -1129,6 +1129,167 @@ function renderAllSfx() {
     applyStereoSpace(b, { delaySec: 0.11, delayMix: 0.20, reverbMix: 0.30 });
     writeSfxWav('sfx_synergy.wav', b, 0.88, 0.030);
   }
+
+  // 21. sfx_plugin_install (MCP Cyber Chip Latch Click + Ascending Crystal PolyBLEP Arp C5->E5->G5->B5->C6)
+  {
+    const dur = 0.55;
+    const b = createStereoBuffer(dur, sr);
+
+    // Layer 1: Crisp dual-stage mechanical/cyber chip latch click (0.000s + 0.028s lock-in)
+    let prevN = 0;
+    for (let i = 0; i < Math.floor(0.095 * sr); i++) {
+      const t = i / sr;
+      const wn = noise();
+      const hp = wn - prevN * 0.82;
+      prevN = wn;
+      // Initial socket engagement snap + housing thud
+      const snap1 = (hp * 0.55 + Math.sin(2 * Math.PI * (2450 - t * 18000) * t) * 0.45) * Math.exp(-t * 140);
+      const thud = Math.sin(2 * Math.PI * (165 * Math.exp(-t * 48) + 65) * t) * Math.exp(-t * 58) * 0.42;
+      // Secondary micro-latch click at 28ms
+      const t2 = t - 0.028;
+      const snap2 = t2 >= 0
+        ? (hp * 0.45 + Math.sin(2 * Math.PI * 3320 * t2) * 0.50) * Math.exp(-t2 * 165) * 0.85
+        : 0;
+      const sL = (snap1 + thud + snap2 * 0.92) * 0.78;
+      const sR = (snap1 * 0.94 + thud + snap2 * 1.08) * 0.78;
+      addSample(b, i, sL, sR);
+    }
+
+    // Layer 2: Ascending crystal PolyBLEP arpeggio (C5 -> E5 -> G5 -> B5 -> C6) through 2-pole SVF
+    const arpMidi = [72, 76, 79, 83, 84];
+    arpMidi.forEach((n, idx) => {
+      const isApex = idx === arpMidi.length - 1;
+      const t0 = 0.036 + idx * 0.052;
+      const pan = -0.46 + (idx / (arpMidi.length - 1)) * 0.92;
+      addSynthNote(b, t0, isApex ? 0.19 : 0.10, n, {
+        vol: isApex ? 0.28 : 0.21,
+        pan,
+        voices: 3,
+        detuneCents: 9,
+        wave: 'saw',
+        attack: 0.004,
+        decay: 0.06,
+        sustain: 0.48,
+        release: isApex ? 0.16 : 0.11,
+        cutoffStart: isApex ? 7600 : 6200,
+        cutoffEnd: 2400,
+        filterQ: 1.15
+      });
+      // Subtle high crystal shimmer (+1 octave tri/sine harmonic)
+      addSynthNote(b, t0 + 0.004, isApex ? 0.17 : 0.08, n + 12, {
+        vol: isApex ? 0.14 : 0.095,
+        pan: -pan * 0.65,
+        voices: 2,
+        detuneCents: 6,
+        wave: 'tri',
+        attack: 0.003,
+        decay: 0.05,
+        sustain: 0.30,
+        release: isApex ? 0.15 : 0.09,
+        cutoffStart: 8600,
+        cutoffEnd: 3800,
+        filterQ: 0.95
+      });
+    });
+
+    // Layer 3: Subtle crystalline confirmation triad shimmer on C6 lock-in
+    for (const n of [72, 79, 84]) {
+      addSynthNote(b, 0.244, 0.16, n, {
+        vol: 0.085,
+        voices: 2,
+        detuneCents: 8,
+        wave: 'sine',
+        attack: 0.012,
+        decay: 0.08,
+        sustain: 0.35,
+        release: 0.12,
+        cutoffStart: 5800,
+        cutoffEnd: 2800
+      });
+    }
+
+    applyStereoSpace(b, { delaySec: 0.082, delayMix: 0.16, reverbMix: 0.22 });
+    writeSfxWav('sfx_plugin_install.wav', b, 0.88, 0.024);
+  }
+
+  // 22. sfx_counter_ready (Punchy Sub-Bass Thump + Metallic Rising Resonant Ping)
+  {
+    const dur = 0.34;
+    const b = createStereoBuffer(dur, sr);
+
+    // Layer 1: Punchy sub-bass thump + inharmonic metallic rising resonant ping
+    let subPh = 0;
+    let mPh1 = 0;
+    let mPh2 = 0;
+    let mPh3 = 0;
+    for (let i = 0; i < b.length; i++) {
+      const t = i / sr;
+
+      // Sub-bass kinetic thump (155Hz -> 48Hz drop)
+      const subF = 48 + 108 * Math.exp(-t * 42);
+      subPh += subF / sr;
+      const subEnv = (t < 0.004 ? t / 0.004 : 1) * Math.exp(-t * 16.5);
+      const click = t < 0.007 ? (1 - t / 0.007) * 0.32 * noise() : 0;
+      const subSig = (Math.sin(subPh * Math.PI * 2) * subEnv * 0.82 + click);
+
+      // Metallic rising resonant ping (starts at 12ms, sweeps up cleanly with steel overtones)
+      let pingL = 0;
+      let pingR = 0;
+      if (t >= 0.012) {
+        const tp = t - 0.012;
+        const rise = 1 - Math.exp(-tp * 14);
+        const fBase = 560 + rise * 480;
+        const dt1 = fBase / sr;
+        const dt2 = (fBase * 1.504) / sr;
+        const dt3 = (fBase * 2.756) / sr;
+        mPh1 += dt1;
+        mPh2 += dt2;
+        mPh3 += dt3;
+
+        const env = (tp < 0.006 ? tp / 0.006 : 1) * Math.exp(-tp * 10.5);
+        const p1 = Math.sin(mPh1 * Math.PI * 2) * 0.46 + oscSaw(mPh1, dt1) * 0.14;
+        const p2 = Math.sin(mPh2 * Math.PI * 2) * 0.28;
+        const p3 = Math.sin(mPh3 * Math.PI * 2) * 0.18 * Math.exp(-tp * 6.0);
+        pingL = (p1 + p2 * 1.08 + p3 * 0.92) * env * 0.62;
+        pingR = (p1 + p2 * 0.92 + p3 * 1.08) * env * 0.62;
+      }
+
+      addSample(b, i, subSig + pingL, subSig + pingR);
+    }
+
+    // Layer 2: Crisp PolyBLEP + resonant 2-pole SVF counter lock-in accent (G5 -> D6)
+    addSynthNote(b, 0.016, 0.065, 79, {
+      vol: 0.22,
+      pan: -0.25,
+      voices: 2,
+      detuneCents: 7,
+      wave: 'square',
+      attack: 0.003,
+      decay: 0.04,
+      sustain: 0.25,
+      release: 0.07,
+      cutoffStart: 5400,
+      cutoffEnd: 2200,
+      filterQ: 1.65
+    });
+    addSynthNote(b, 0.068, 0.115, 86, {
+      vol: 0.26,
+      pan: 0.25,
+      voices: 3,
+      detuneCents: 8,
+      wave: 'tri',
+      attack: 0.003,
+      decay: 0.06,
+      sustain: 0.35,
+      release: 0.12,
+      cutoffStart: 7400,
+      cutoffEnd: 3200,
+      filterQ: 1.45
+    });
+
+    applyStereoSpace(b, { delaySec: 0.062, delayMix: 0.12, reverbMix: 0.18 });
+    writeSfxWav('sfx_counter_ready.wav', b, 0.88, 0.022);
+  }
 }
 
 console.log('Composing & rendering AGENT ARENA soundtrack and SFX...');
@@ -1138,4 +1299,4 @@ renderBgmPinch();
 renderBgmVictory();
 renderBgmDefeat();
 renderAllSfx();
-console.log('Done! All 25 WAV audio assets generated cleanly.');
+console.log('Done! All 27 WAV audio assets generated cleanly.');

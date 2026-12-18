@@ -1,10 +1,11 @@
-const CACHE_VERSION = 'agent-arena-v3.5';
+const CACHE_NAME = 'agent-arena-v4.0';
 
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
-  './manifest.webmanifest'
+  './manifest.webmanifest',
+  './src/data/plugins.js'
 ];
 
 const CACHE_FIRST_PREFIXES = [
@@ -21,7 +22,7 @@ const SWR_PREFIXES = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION)
+    caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(APP_SHELL))
       .then(() => self.skipWaiting())
   );
@@ -32,7 +33,7 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((key) => key !== CACHE_VERSION)
+          .filter((key) => key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       ))
       .then(() => self.clients.claim())
@@ -40,7 +41,7 @@ self.addEventListener('activate', (event) => {
 });
 
 async function networkFirstHtml(request) {
-  const cache = await caches.open(CACHE_VERSION);
+  const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request);
     if (response && response.ok) {
@@ -62,7 +63,7 @@ async function networkFirstHtml(request) {
 }
 
 async function cacheFirst(request) {
-  const cache = await caches.open(CACHE_VERSION);
+  const cache = await caches.open(CACHE_NAME);
   const cached = await cache.match(request);
   if (cached) return cached;
   const response = await fetch(request);
@@ -73,7 +74,7 @@ async function cacheFirst(request) {
 }
 
 async function staleWhileRevalidate(request) {
-  const cache = await caches.open(CACHE_VERSION);
+  const cache = await caches.open(CACHE_NAME);
   const cached = await cache.match(request);
   const networkPromise = fetch(request)
     .then((response) => {

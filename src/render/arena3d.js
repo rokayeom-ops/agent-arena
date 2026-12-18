@@ -674,6 +674,33 @@ export class Arena3D {
     return this.vfx.playTeamSynergyVfx(pos, colorHex, glowHex, this.vfxSpeedMult || 1.0);
   }
 
+  playPluginInstallVfx(side, colorHex = 0x38bdf8) {
+    const unit = this.units?.[side];
+    const pos = unit
+      ? this.getSocketWorldPos(side, 'center')
+      : (this.positions?.[side]?.clone().setY(0.85) || new THREE.Vector3(0, 0.85, 0));
+    const sp = Math.max(0.5, this.vfxSpeedMult || 1.0);
+    if (unit && typeof unit.playMotion === 'function') {
+      unit.playMotion('cast', 0.48 / sp);
+    }
+    this.triggerShake(0.11, 0.22);
+    return this.vfx.playPluginInstallVfx(pos, colorHex, sp);
+  }
+
+  playSkillVfx(archetype, typeId, startPos, targetPos, speedScaleOrOpts = null, maybeOpts = null) {
+    const defaultSpeed = this.vfxSpeedMult || 1.0;
+    if (speedScaleOrOpts && typeof speedScaleOrOpts === 'object') {
+      return this.vfx.playSkillVfx(archetype, typeId, startPos, targetPos, {
+        speedScale: defaultSpeed,
+        ...speedScaleOrOpts
+      });
+    }
+    const speed = speedScaleOrOpts !== null && speedScaleOrOpts !== undefined
+      ? speedScaleOrOpts
+      : defaultSpeed;
+    return this.vfx.playSkillVfx(archetype, typeId, startPos, targetPos, speed, maybeOpts);
+  }
+
   setCameraPreset(preset, side = 'player') {
     const prevPreset = this.lastPreset;
     this.lastPreset = preset;

@@ -2,6 +2,7 @@ import { TYPES, STATUSES } from '../data/types.js';
 import { AGENTS } from '../data/agents.js';
 import { AGENT_FLAVOR } from '../data/flavor.js';
 import { josa } from '../data/korean.js';
+import { PLUGIN_MAP, PLUGIN_INSTALL_COST, getEffectiveSkill } from '../data/plugins.js';
 import { recordBattleOutcome, setTourneyBest } from '../engine/storage.js';
 import {
   createBattleState,
@@ -14,9 +15,12 @@ import {
   resolveActionOrderDetailed,
   resolveAlternatingOrder,
   executeSingleAction,
-  resolveTurnEnd
+  resolveTurnEnd,
+  installSkillPlugin,
+  ensurePluginDraft,
+  getMaxPluginsAllowed
 } from '../engine/battleEngine.js';
-import { chooseAiAction, chooseAiSwitchTarget } from '../engine/aiController.js';
+import { chooseAiAction, chooseAiSwitchTarget, chooseAiPluginInstall } from '../engine/aiController.js';
 import { audio } from '../audio/synthAudio.js';
 import { createDefaultTourneyState, escapeHtml } from './appStore.js';
 
@@ -151,6 +155,7 @@ export class BattleDirector {
     this.store.forcedSwitchPending = false;
     this.store.actingSide = null;
     this.store.p1PendingAction = null;
+    this.store.multiTurnMeta = null;
 
     this.lobby.setMobileDrawer('none');
     this.hud.clearCutin();
@@ -173,7 +178,10 @@ export class BattleDirector {
         this.store.battleState = createTeamBattleState(this.store.playerTeamIds, this.store.enemyTeamIds);
       } else if (this.store.mode === 'tournament') {
         const oppId = this.store.tourney.opponents[this.store.tourney.round];
-        this.store.battleState = createBattleState(this.store.playerAgentId, oppId);
+        const usePrecharge = this.store.tourney.round > 0 && !!this.store.tourney.nextShield;
+        this.store.battleState = createBattleState(this.store.playerAgentId, oppId, {
+          tourneyPrechargeCp: usePrecharge
+        });
         if (this.store.tourney.round > 0) {
           const pf = this.store.battleState.fighters.player;
           if (this.store.tourney.maxHpBonusPct > 0) {
@@ -182,8 +190,7 @@ export class BattleDirector {
           pf.hp = Math.min(pf.maxHp, Math.max(Math.round(pf.maxHp * 0.55), Math.round(pf.maxHp * this.store.tourney.carryHpRatio)));
           pf.tk = Math.min(pf.maxTk, Math.round(pf.maxTk * this.store.tourney.carryTkRatio));
           pf.tourneyAtkBonus = this.store.tourney.atkBonusPct || 0;
-          pf.tourneyWeakShield = !!this.store.tourney.nextShield;
-          if (this.store.tourney.nextShield) pf.approval = true;
+          pf.tourneyWeakShield = false;
         }
         if (this.store.tourney.round === 4) {
           const ef = this.store.battleState.fighters.enemy;
@@ -246,6 +253,7 @@ export class BattleDirector {
     this.store.forcedSwitchPending = false;
     this.store.actingSide = null;
     this.store.p1PendingAction = null;
+    this.store.multiTurnMeta = null;
 
     audio.playClick();
     audio.playBgm('lobby', 0.7);
@@ -266,6 +274,64 @@ export class BattleDirector {
 
     this.lobby.renderLobby();
     this.lobby.showPreview(this.store.previewAgentId);
+  }
+
+  // ==================== v4.0 FREE-ACTION MCP PLUGIN INSTALL ====================
+  openPluginInstallModal(triggerEl = null) {
+    const state = this.store.battleState;
+    if (this.store.busy || !state || state.winner) return;
+    const isMulti = this.store.mode === 'multi';
+    const side = isMulti
+      ? (this.store.p1PendingAction ? 'enemy' : (this.store.activeSide || 'player'))
+      : 'player';
+    const cp = Number(state.cp?.[side]) || 0;
+    const installed = Number(state.pluginsInstalledCount?.[side]) || 0;
+    const maxAllowed = getMaxPluginsAllowed(state);
+    if (cp < PLUGIN_INSTALL_COST || installed >= maxAllowed) {
+      audio.playError();
+      this.hud.setCaption(
+        installed >= maxAllowed
+          ? `최대 플러그인 장착 횟수(${maxAllowed}회)에 도달했습니다.`
+          : `CP 부족! (${cp}/${PLUGIN_INSTALL_COST} CP 충전 중)`
+      );
+      return;
+    }
+    ensurePluginDraft(state, side);
+    this.modals.openPluginModal(
+      side,
+      (targetSide, skillIdx, pluginId) => this.handlePluginInstall(targetSide, skillIdx, pluginId),
+      triggerEl
+    );
+  }
+
+  handlePluginInstall(side, skillIdx, pluginId) {
+    const state = this.store.battleState;
+    if (this.store.busy || !state || state.winner) return;
+
+    const res = installSkillPlugin(state, side, skillIdx, pluginId);
+    if (!res.ok) {
+      audio.playError();
+      this.hud.setCaption(res.reason || '플러그인을 장착할 수 없습니다.');
+      return;
+    }
+
+    const plugin = PLUGIN_MAP[pluginId];
+    this.arena.playPluginInstallVfx?.(side, plugin?.hex);
+    audio.playPluginInstall(side);
+
+    for (const ev of (res.events || [])) {
+      if (ev.message) {
+        this.hud.setCaption(ev.message);
+        this.hud.addLog(ev.message);
+      }
+    }
+    if (plugin) {
+      this.hud.spawnPopup(side, `${plugin.icon} ${plugin.name}`, 'tk', 'HOT-PLUG!');
+    }
+
+    // Free Action: refresh HUD & Command Dock immediately without consuming the turn!
+    this.hud.renderHud();
+    this.hud.renderCommands((act) => this.handleActiveAction(act));
   }
 
   // ==================== SWITCH FLOW (3vs3) ====================
@@ -315,6 +381,7 @@ export class BattleDirector {
   _beginMultiRound() {
     this.store.roundQueue = resolveAlternatingOrder(this.store.battleState);
     this.store.roundStepIndex = 0;
+    this.store.multiTurnMeta = { firstMoverHitTarget: false, secondMoverCpAwarded: false };
     this._promptNextMultiPlayer();
   }
 
@@ -358,10 +425,15 @@ export class BattleDirector {
 
     try {
       const actedFirst = this.store.roundStepIndex === 0;
+      const isSecondMover = !actedFirst;
       this.store.roundStepIndex += 1;
+      if (!this.store.multiTurnMeta) {
+        this.store.multiTurnMeta = { firstMoverHitTarget: false, secondMoverCpAwarded: false };
+      }
 
       const actorF = this.store.battleState.fighters[side];
       const oppF = this.store.battleState.fighters[side === 'player' ? 'enemy' : 'player'];
+      const effAct = getEffectiveSkill(actorF, action) || action;
       const mySpd = getStat(actorF, 'spd');
       const opSpd = getStat(oppF, 'spd');
       const orderReason = actedFirst
@@ -370,10 +442,18 @@ export class BattleDirector {
           : mySpd > opSpd
             ? `⚡ SPD 우위 (${mySpd} > ${opSpd})`
             : `🎲 동속 선공 (SPD ${mySpd})`)
-        : '후공 반격';
-      this.hud.showActionCallout(side, `${actedFirst ? '1ST' : '2ND'} · ${orderReason}`, actorF.agent, action);
+        : '🔥 후공 리액션 (+10% · +1 CP)';
+      const isCounter = Boolean(
+        actorF.guardCounterReady ||
+        (isSecondMover && (this.store.multiTurnMeta.firstMoverHitTarget || effAct.pluginId === 'guardrail_counter'))
+      );
+      this.hud.showActionCallout(side, `${actedFirst ? '1ST' : '2ND'} · ${orderReason}`, actorF.agent, effAct, { isCounter });
 
-      const evs = executeSingleAction(this.store.battleState, side, action, actedFirst);
+      const evs = executeSingleAction(this.store.battleState, side, action, {
+        actedFirst,
+        isSecondMover,
+        turnMeta: this.store.multiTurnMeta
+      });
       for (const ev of evs) {
         await this._playEvent(ev, sid, signal);
         if (!this._isSessionAlive(sid, signal)) return;
@@ -431,8 +511,27 @@ export class BattleDirector {
 
     try {
       const aiDiff = this._getCurrentAiDifficulty();
+
+      // v4.0 AI Free-Action MCP Plugin Install before choosing its turn action
+      const aiPluginChoice = chooseAiPluginInstall(this.store.battleState, 'enemy', aiDiff);
+      if (aiPluginChoice) {
+        const pRes = installSkillPlugin(
+          this.store.battleState,
+          'enemy',
+          aiPluginChoice.skillIdx,
+          aiPluginChoice.pluginId
+        );
+        if (pRes.ok) {
+          for (const pev of pRes.events) {
+            await this._playEvent(pev, sid, signal);
+            if (!this._isSessionAlive(sid, signal)) return;
+          }
+        }
+      }
+
       const enemyAction = chooseAiAction(this.store.battleState, 'enemy', aiDiff);
       const { order, reasonFirst, reasonSecond } = resolveActionOrderDetailed(this.store.battleState, playerAction, enemyAction);
+      const turnMeta = { firstMoverHitTarget: false, secondMoverCpAwarded: false };
 
       let playerNeedsForcedSwitch = false;
       let enemyFaintedThisTurn = false;
@@ -442,12 +541,23 @@ export class BattleDirector {
         const side = order[i];
         if (this.store.battleState.fighters[side].hp <= 0) continue;
         const act = side === 'player' ? playerAction : enemyAction;
-        const actorAgent = this.store.battleState.fighters[side].agent;
+        const actorF = this.store.battleState.fighters[side];
+        const actorAgent = actorF.agent;
+        const effAct = getEffectiveSkill(actorF, act) || act;
+        const isSecondMover = i === 1;
         const orderTag = i === 0 ? `1ST · ${reasonFirst}` : `2ND · ${reasonSecond}`;
+        const isCounter = Boolean(
+          actorF.guardCounterReady ||
+          (isSecondMover && (turnMeta.firstMoverHitTarget || effAct.pluginId === 'guardrail_counter'))
+        );
 
-        this.hud.showActionCallout(side, orderTag, actorAgent, act);
+        this.hud.showActionCallout(side, orderTag, actorAgent, effAct, { isCounter });
 
-        const evs = executeSingleAction(this.store.battleState, side, act, i === 0);
+        const evs = executeSingleAction(this.store.battleState, side, act, {
+          actedFirst: i === 0,
+          isSecondMover,
+          turnMeta
+        });
         for (const ev of evs) {
           await this._playEvent(ev, sid, signal);
           if (!this._isSessionAlive(sid, signal)) return;
@@ -562,6 +672,43 @@ export class BattleDirector {
       this.hud.addLog(ev.message);
     }
 
+    if (ev.type === 'PLUGIN_INSTALLED') {
+      const isAi = ev.side === 'enemy' && this.store.mode !== 'multi';
+      const displayMsg = isAi
+        ? `🤖 상대가 【${ev.skillName}】에 🔌 [${ev.pluginName}] 장착!`
+        : ev.message;
+      if (isAi && displayMsg) {
+        this.hud.setCaption(displayMsg);
+      }
+      audio.playPluginInstall(ev.side);
+      this.arena.playPluginInstallVfx?.(ev.side, ev.pluginHex);
+      this.hud.spawnPopup(ev.side, `${ev.pluginIcon || '🔌'} ${ev.pluginName}`, 'tk', isAi ? 'AI PLUG-IN' : 'HOT-PLUG!');
+      this.hud.renderHud();
+      await this._sleep(Math.max(380, Math.round(550 / sp)), sid, signal);
+      return;
+    }
+
+    if (ev.type === 'CP_GAIN') {
+      this.hud.renderHud();
+      if (ev.reason === 'second_mover' || ev.reason === 'tourney_precharge') {
+        const subLabel = ev.reason === 'tourney_precharge' ? '프리차지 코어' : '후공 리액션';
+        this.hud.spawnPopup(ev.side, `+${ev.amount || 1} CP`, 'tk', subLabel);
+        this.hud.appendActionCalloutResult(`⚡ +${ev.amount || 1} CP`);
+        await this._sleep(Math.max(240, Math.round(320 / sp)), sid, signal);
+      }
+      return;
+    }
+
+    if (ev.type === 'COUNTER_READY') {
+      audio.playCounterReady(ev.side);
+      const subLabel = ev.cpDelta > 0 ? '+1 CP · 반격 +15%' : '반격 +15%';
+      this.hud.spawnPopup(ev.side, 'COUNTER READY!', 'super', subLabel);
+      this.hud.appendActionCalloutResult('🔥 방어 반격 준비 (+15%)');
+      this.hud.renderHud();
+      await this._sleep(Math.max(320, Math.round(420 / sp)), sid, signal);
+      return;
+    }
+
     if (ev.type === 'SYNERGY_TRIGGER') {
       audio.playSynergy(ev.side);
       this.arena.playTeamSynergyVfx(ev.side, ev.synergy.hex, ev.synergy.glowHex);
@@ -624,7 +771,12 @@ export class BattleDirector {
       audio.playBuff(ev.target || ev.side);
       const start = this.arena.getSocketWorldPos(ev.side, 'center');
       const target = this.arena.getSocketWorldPos(ev.target, 'center');
-      this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, target, sp);
+      const vfxOpts = ev.pluginColorHex ? { pluginColorHex: ev.pluginColorHex } : null;
+      if (typeof this.arena.playSkillVfx === 'function') {
+        this.arena.playSkillVfx(ev.vfx, ev.vfxType, start, target, sp, vfxOpts);
+      } else {
+        this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, target, sp, vfxOpts);
+      }
       if (ev.message) this.hud.appendActionCalloutResult(ev.message.replace(/^✨\s*/, ''));
       this._syncStatusVisuals();
       this.hud.renderHud();
@@ -638,9 +790,16 @@ export class BattleDirector {
       const end = this.arena.getSocketWorldPos(ev.side, 'center');
       this.arena.setCameraPreset('IMPACT_CAM', ev.side);
 
-      const vfxDur = this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, end, sp);
+      const vfxOpts = ev.pluginColorHex ? { pluginColorHex: ev.pluginColorHex } : null;
+      const vfxDur = typeof this.arena.playSkillVfx === 'function'
+        ? this.arena.playSkillVfx(ev.vfx, ev.vfxType, start, end, sp, vfxOpts)
+        : this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, end, sp, vfxOpts);
       if (isUlt && ev.vfx !== 'ULT_CINEMATIC') {
-        this.arena.vfx.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp);
+        if (typeof this.arena.playSkillVfx === 'function') {
+          this.arena.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp, vfxOpts);
+        } else {
+          this.arena.vfx.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp, vfxOpts);
+        }
       }
       if (!(await this._sleep(Math.max(200, Math.min(340, vfxDur * 520) / sp), sid, signal))) return;
 
@@ -657,9 +816,20 @@ export class BattleDirector {
         this.arena.triggerShake(0.14, 0.20);
       }
 
-      const pCls = ev.crit ? 'crit' : ev.typeMult > 1 ? 'super' : ev.typeMult < 1 ? 'weak' : 'normal';
-      const sub = ev.crit ? 'CRITICAL!' : ev.typeMult > 1 ? '효과 굉장!' : ev.typeMult < 1 ? '효과 별로' : '';
-      this.hud.spawnPopup(ev.side, `-${ev.totalDamage}`, pCls, sub);
+      const { sub } = this.hud.spawnDamagePopup(ev.side, ev.totalDamage, {
+        crit: ev.crit,
+        typeMult: ev.typeMult,
+        isCounter: ev.isCounter
+      });
+      if (ev.isCounter) {
+        const acOrder = document.getElementById('acOrder');
+        if (acOrder) {
+          acOrder.classList.add('is-counter');
+          if (!acOrder.textContent.includes('반격')) {
+            acOrder.textContent = `${acOrder.textContent} · 🔥 반격`;
+          }
+        }
+      }
       this.hud.appendActionCalloutResult(`💥 -${ev.totalDamage} 피해${sub ? ` (${sub})` : ''}`);
       this._syncStatusVisuals();
       this.hud.renderHud();
@@ -901,6 +1071,9 @@ export class BattleDirector {
     }
 
     const activeSynergies = m === 'team3v3' ? (state.synergies?.player || []) : null;
+    const installedPlugins = (state.installedPluginIds?.player || [])
+      .map(id => PLUGIN_MAP[id])
+      .filter(Boolean);
 
     this.store.lastResultPayload = {
       modeLabel,
@@ -911,7 +1084,8 @@ export class BattleDirector {
       stats: statsForCard,
       isTourneyChampion,
       teamAgents: m === 'team3v3' ? state.teams.player.map(f => f.agent) : null,
-      activeSynergies
+      activeSynergies,
+      installedPlugins: installedPlugins.length > 0 ? installedPlugins : null
     };
 
     if (!this.store.battleOutcomeRecorded && state.winner) {

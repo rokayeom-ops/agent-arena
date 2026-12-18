@@ -18,7 +18,8 @@ function createFallbackArena(canvas) {
       clear() {},
       playSkillVfx() { return 0.35; },
       spawnKoShatter() {},
-      playTeamSynergyVfx() {}
+      playTeamSynergyVfx() {},
+      playPluginInstallVfx() { return 0.4; }
     },
     clearUnits() {},
     async showPreviewUnit() { return null; },
@@ -30,6 +31,8 @@ function createFallbackArena(canvas) {
     triggerShake() {},
     triggerHitstop() {},
     playTeamSynergyVfx() {},
+    playPluginInstallVfx() {},
+    playSkillVfx() { return 0.35; },
     getSocketWorldPos() { return { x: 0, y: 0, z: 0 }; },
     projectToScreen(side) {
       const w = window.innerWidth || 1280;
@@ -139,6 +142,13 @@ class GameApp {
     document.getElementById('btnGuard')?.addEventListener('click', () => {
       if (this.store.busy || !this.store.battleState || this.store.battleState.winner) return;
       this.director.handleActiveAction(GUARD_ACTION);
+    });
+
+    // v4.0 MCP Plugin Hot-Plug button
+    document.getElementById('btnPlugin')?.addEventListener('click', (e) => {
+      if (this.store.busy || !this.store.battleState || this.store.battleState.winner) return;
+      audio.playClick();
+      this.director.openPluginInstallModal(e.currentTarget);
     });
 
     // 3vs3 Switch button
@@ -277,6 +287,15 @@ class GameApp {
           this.director.handleActiveAction(GUARD_ACTION);
           return;
         }
+        if (k === ']') {
+          const btn = document.getElementById('btnPlugin');
+          if (btn && !btn.disabled) {
+            e.preventDefault();
+            audio.playClick();
+            this.director.openPluginInstallModal(btn);
+          }
+          return;
+        }
       }
 
       if (['1', '2', '3', '4'].includes(k)) {
@@ -285,6 +304,12 @@ class GameApp {
       } else if (k === '5' || e.code === 'Space') {
         e.preventDefault();
         this.director.handleActiveAction(GUARD_ACTION);
+      } else if (k === 'p') {
+        const btn = document.getElementById('btnPlugin');
+        if (btn && !btn.disabled) {
+          audio.playClick();
+          this.director.openPluginInstallModal(btn);
+        }
       } else if (k === 's' && this.store.mode === 'team3v3') {
         this.director.openSwitchModal(false);
       }

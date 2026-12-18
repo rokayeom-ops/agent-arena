@@ -1,13 +1,19 @@
 import { AGENTS } from '../src/data/agents.js';
 import { SYNERGIES, evaluateTeamSynergies } from '../src/data/synergies.js';
+import { PLUGINS } from '../src/data/plugins.js';
 import {
   createBattleState,
   createTeamBattleState,
   createMulberry32,
   applyOpeningPassives,
+  installSkillPlugin,
   resolveTurn
 } from '../src/engine/battleEngine.js';
-import { chooseAiAction, chooseAiSwitchTarget } from '../src/engine/aiController.js';
+import {
+  chooseAiAction,
+  chooseAiSwitchTarget,
+  chooseAiPluginInstall
+} from '../src/engine/aiController.js';
 
 // Parse optional --seed=12345 CLI arg (default deterministic seed)
 const seedArg = process.argv.find(arg => arg.startsWith('--seed='));
@@ -56,6 +62,8 @@ function getPureSynergyDecks(syn) {
 const t0 = performance.now();
 let aiDecisions = 0;
 let aiTimeMs = 0;
+let pluginAiDecisions = 0;
+let pluginAiTimeMs = 0;
 
 function timedChooseAction(state, side, difficulty) {
   const s = performance.now();
@@ -65,13 +73,28 @@ function timedChooseAction(state, side, difficulty) {
   return act;
 }
 
+function maybeInstallAiPlugin(state, side, difficulty) {
+  const s = performance.now();
+  const pick = chooseAiPluginInstall(state, side, difficulty);
+  if (pick) {
+    pluginAiTimeMs += (performance.now() - s);
+    pluginAiDecisions++;
+    installSkillPlugin(state, side, pick.skillIdx, pick.pluginId);
+    return pick;
+  }
+  return null;
+}
+
 // ============================================================================
 // 1. Full 1vs1 Round-Robin (20x19 x 4 = 1,520 matches)
 // ============================================================================
 const wins = Object.fromEntries(AGENTS.map(a => [a.id, 0]));
 const games = Object.fromEntries(AGENTS.map(a => [a.id, 0]));
+const pluginStats = Object.fromEntries(PLUGINS.map(p => [p.id, { picks1v1: 0, wins1v1: 0, picksAll: 0, winsAll: 0 }]));
 const statusApplied = {};
 let totalTurns = 0, totalMatches = 0, suddenDeaths = 0, draws1v1 = 0;
+let totalPluginsInstalled1v1 = 0;
+let highVsLowMatches = 0, highVsLowHighWins = 0, highVsLowLowWins = 0;
 
 for (const a of AGENTS) {
   for (const b of AGENTS) {
@@ -82,6 +105,8 @@ for (const a of AGENTS) {
       let guard = 0, hitSd = false;
       while (!s.winner && guard < 40) {
         guard++;
+        maybeInstallAiPlugin(s, 'player', 'hard');
+        maybeInstallAiPlugin(s, 'enemy', 'hard');
         const pa = timedChooseAction(s, 'player', 'hard');
         const ea = timedChooseAction(s, 'enemy', 'hard');
         const { events } = resolveTurn(s, pa, ea);
@@ -97,6 +122,39 @@ for (const a of AGENTS) {
       if (s.winner === 'player') wins[a.id]++;
       else if (s.winner === 'enemy') wins[b.id]++;
       else draws1v1++;
+
+      // Track High-SPD (SPD >= 85) vs Low-SPD (SPD <= 75) direct matchups
+      const aHigh = a.stats.spd >= 85;
+      const aLow = a.stats.spd <= 75;
+      const bHigh = b.stats.spd >= 85;
+      const bLow = b.stats.spd <= 75;
+      if ((aHigh && bLow) || (aLow && bHigh)) {
+        highVsLowMatches++;
+        if (s.winner === 'player') {
+          if (aHigh) highVsLowHighWins++;
+          else highVsLowLowWins++;
+        } else if (s.winner === 'enemy') {
+          if (bHigh) highVsLowHighWins++;
+          else highVsLowLowWins++;
+        }
+      }
+
+      // Track plugin adoption & win rate
+      for (const side of ['player', 'enemy']) {
+        const won = s.winner === side;
+        const ids = s.installedPluginIds?.[side] || [];
+        totalPluginsInstalled1v1 += ids.length;
+        for (const pid of ids) {
+          if (pluginStats[pid]) {
+            pluginStats[pid].picks1v1++;
+            pluginStats[pid].picksAll++;
+            if (won) {
+              pluginStats[pid].wins1v1++;
+              pluginStats[pid].winsAll++;
+            }
+          }
+        }
+      }
     }
   }
 }
@@ -105,11 +163,20 @@ const ranking = AGENTS.map(a => ({
   id: a.id,
   name: a.name,
   type: a.type,
+  spd: a.stats.spd,
   wins: wins[a.id],
   games: games[a.id],
   winPct: +(wins[a.id] / games[a.id] * 100).toFixed(1),
   ci95: ci95Pct(wins[a.id], games[a.id])
 })).sort((x, y) => y.winPct - x.winPct);
+
+const highSpdAgents = ranking.filter(r => r.spd >= 85);
+const midSpdAgents = ranking.filter(r => r.spd > 75 && r.spd < 85);
+const lowSpdAgents = ranking.filter(r => r.spd <= 75);
+const avgWinOf = (arr) => arr.length > 0 ? +(arr.reduce((sum, r) => sum + r.winPct, 0) / arr.length).toFixed(1) : 0;
+const highSpdAvg = avgWinOf(highSpdAgents);
+const midSpdAvg = avgWinOf(midSpdAgents);
+const lowSpdAvg = avgWinOf(lowSpdAgents);
 
 const typeStats = {};
 for (const r of ranking) {
@@ -120,17 +187,33 @@ const typeAvg = Object.fromEntries(
   Object.entries(typeStats).map(([k, arr]) => [k, +(arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(1)])
 );
 
-console.log(`=== AGENT ARENA AUDIT SIM v2 (seed=${BASE_SEED}) ===`);
+console.log(`=== AGENT ARENA AUDIT SIM v3 (v4.0 Plugins + Tempo, seed=${BASE_SEED}) ===`);
 console.log('\n=== 1. 1vs1 FULL ROUND-ROBIN (1,520 MATCHES) ===');
 console.log({
   avgTurns: +(totalTurns / totalMatches).toFixed(2),
+  avgPluginsPerMatch: +(totalPluginsInstalled1v1 / totalMatches).toFixed(2),
   suddenDeathPct: +(suddenDeaths / totalMatches * 100).toFixed(1),
   draws: draws1v1,
   statusApplied
 });
-console.table(ranking.map(({ name, type, wins: w, games: g, winPct, ci95 }) => ({ name, type, wins: w, games: g, winPct, ci95 })));
+console.table(ranking.map(({ name, type, spd, wins: w, games: g, winPct, ci95 }) => ({ name, type, spd, wins: w, games: g, winPct, ci95 })));
 console.log('Win-rate Spread:', +(ranking[0].winPct - ranking[ranking.length - 1].winPct).toFixed(1) + '%p');
 console.log('Type Average Win%:', typeAvg);
+
+console.log('\n=== 1b. HIGH-SPD (>=85) vs LOW-SPD (<=75) AUDIT ===');
+console.log({
+  highSpdCount: highSpdAgents.length,
+  highSpdOverallWinPct: highSpdAvg,
+  midSpdCount: midSpdAgents.length,
+  midSpdOverallWinPct: midSpdAvg,
+  lowSpdCount: lowSpdAgents.length,
+  lowSpdOverallWinPct: lowSpdAvg,
+  overallHighMinusLowGapPctPts: +(highSpdAvg - lowSpdAvg).toFixed(1),
+  directHighVsLowMatches: highVsLowMatches,
+  directHighWinPct: highVsLowMatches > 0 ? +(highVsLowHighWins / highVsLowMatches * 100).toFixed(1) : 0,
+  directLowWinPct: highVsLowMatches > 0 ? +(highVsLowLowWins / highVsLowMatches * 100).toFixed(1) : 0,
+  directGapPctPts: highVsLowMatches > 0 ? +((highVsLowHighWins - highVsLowLowWins) / highVsLowMatches * 100).toFixed(1) : 0
+});
 
 // ============================================================================
 // 2. 3vs3 Random Team Matches (600 matches = 1,200 team appearances)
@@ -150,9 +233,21 @@ function run3v3Match(pTeam, eTeam) {
   let guard = 0;
   while (!s.winner && guard < 80) {
     guard++;
+    maybeInstallAiPlugin(s, 'player', 'hard');
+    maybeInstallAiPlugin(s, 'enemy', 'hard');
     const pa = timedChooseAction(s, 'player', 'hard');
     const ea = timedChooseAction(s, 'enemy', 'hard');
     resolveTurn(s, pa, ea, { autoSwitch: chooseAiSwitchTarget });
+  }
+  for (const side of ['player', 'enemy']) {
+    const won = s.winner === side;
+    const ids = s.installedPluginIds?.[side] || [];
+    for (const pid of ids) {
+      if (pluginStats[pid]) {
+        pluginStats[pid].picksAll++;
+        if (won) pluginStats[pid].winsAll++;
+      }
+    }
   }
   return { state: s, synFired };
 }
@@ -278,6 +373,28 @@ const metaReport = SYNERGIES.map(syn => ({
 console.log(`\n=== 3. 3vs3 META SYNERGY HEAD-TO-HEAD (${SYNERGIES.length * (SYNERGIES.length - 1) * META_REPS} MATCHES) ===`);
 console.table(metaReport);
 
+// ============================================================================
+// 4. 8-Plugin Adoption & Win-Rate Audit (1vs1 + All Simulated Matches)
+// ============================================================================
+const totalPicksAll = Object.values(pluginStats).reduce((s, x) => s + x.picksAll, 0);
+const pluginReport = PLUGINS.map(p => {
+  const st = pluginStats[p.id];
+  return {
+    id: p.id,
+    name: p.name,
+    picks1v1: st.picks1v1,
+    win1v1Pct: st.picks1v1 > 0 ? +(st.wins1v1 / st.picks1v1 * 100).toFixed(1) : 0,
+    picksAll: st.picksAll,
+    sharePct: totalPicksAll > 0 ? +(st.picksAll / totalPicksAll * 100).toFixed(1) : 0,
+    winAllPct: st.picksAll > 0 ? +(st.winsAll / st.picksAll * 100).toFixed(1) : 0,
+    ci95All: ci95Pct(st.winsAll, st.picksAll)
+  };
+}).sort((a, b) => b.winAllPct - a.winAllPct);
+
+console.log('\n=== 4. 8-PLUGIN ADOPTION & WIN-RATE AUDIT ===');
+console.table(pluginReport);
+
 const elapsedSec = ((performance.now() - t0) / 1000).toFixed(2);
 const avgAiMs = (aiTimeMs / Math.max(1, aiDecisions)).toFixed(3);
-console.log(`\n[Perf] Total elapsed: ${elapsedSec}s | AI decisions: ${aiDecisions} | Avg Hard AI decision: ${avgAiMs}ms`);
+const avgPluginAiMs = (pluginAiTimeMs / Math.max(1, pluginAiDecisions)).toFixed(3);
+console.log(`\n[Perf] Total elapsed: ${elapsedSec}s | Action AI: ${aiDecisions} (${avgAiMs}ms avg) | Plugin AI: ${pluginAiDecisions} (${avgPluginAiMs}ms avg)`);

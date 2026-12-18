@@ -13,12 +13,22 @@ import {
 } from '../src/data/achievements.js';
 import { josa } from '../src/data/korean.js';
 import {
+  PLUGINS,
+  PLUGIN_MAP,
+  MAX_CP,
+  PLUGIN_INSTALL_COST,
+  canAttachPlugin,
+  getEffectiveSkill,
+  getPluginPreviewDiff
+} from '../src/data/plugins.js';
+import {
   GUARD_ACTION,
   PASSIVE_HOOKS,
   createBattleState,
   createTeamBattleState,
   applyOpeningPassives,
   executeSingleAction,
+  resolveTurn,
   resolveTurnEnd,
   canUseAction,
   getEffectiveSkillCost,
@@ -29,9 +39,13 @@ import {
   serializeBattleState,
   deserializeBattleState,
   cloneBattleState,
-  stepTurn
+  stepTurn,
+  getMaxPluginsAllowed,
+  ensurePluginDraft,
+  canInstallPlugin,
+  installSkillPlugin
 } from '../src/engine/battleEngine.js';
-import { chooseAiAction } from '../src/engine/aiController.js';
+import { chooseAiAction, chooseAiPluginInstall } from '../src/engine/aiController.js';
 import {
   SAVE_STORAGE_KEY,
   createDefaultSave,
@@ -365,7 +379,7 @@ assert.ok(blockerAgent && rlAgent && appleAgent && delayedAgent && recoilAgent &
     const loaded = loadSave(mockStorage);
     assert.equal(loaded.version, 3);
     assert.equal(Object.keys(loaded.agents).length, 20);
-    assert.equal(Object.keys(loaded.achievements).length, 10);
+    assert.equal(Object.keys(loaded.achievements).length, 14);
     assert.equal(loaded.stats.totalBattles, 0);
   }
 
@@ -443,7 +457,8 @@ assert.ok(blockerAgent && rlAgent && appleAgent && delayedAgent && recoilAgent &
 
   const summary = getCodexSummary(loadSave(mockStorage));
   assert.equal(summary.totalAgents, 20);
-  assert.equal(summary.totalAchievements, 10);
+  assert.equal(summary.totalAchievements, 14);
+  assert.equal(summary.totalPlugins, 8);
   assert.ok(summary.unlockedAchievements >= 4);
 
   // 5) resetSave clears aa_save_v3 & aa_tourney_best while preserving volume/tutorial keys
@@ -458,8 +473,8 @@ assert.ok(blockerAgent && rlAgent && appleAgent && delayedAgent && recoilAgent &
 }
 
 {
-  // Test 18: All 10 ACHIEVEMENTS unlock deterministically and preserve unlockedAt timestamps
-  assert.equal(ACHIEVEMENTS.length, 10);
+  // Test 18: All 14 ACHIEVEMENTS unlock deterministically and preserve unlockedAt timestamps
+  assert.equal(ACHIEVEMENTS.length, 14);
   const save = createDefaultSave();
 
   // Below threshold check -> 0 unlocked
@@ -476,7 +491,7 @@ assert.ok(blockerAgent && rlAgent && appleAgent && delayedAgent && recoilAgent &
   const sentinelTs = '2020-01-01T00:00:00.000Z';
   save.achievements.first_victory.unlockedAt = sentinelTs;
 
-  // Now meet all remaining thresholds
+  // Now meet all remaining 12 thresholds (8 legacy + 4 v4.0 plugin/counter)
   save.stats.totalWins = 10;
   save.stats.maxWinStreak = 3;
   for (const syn of SYNERGIES) {
@@ -487,9 +502,15 @@ assert.ok(blockerAgent && rlAgent && appleAgent && delayedAgent && recoilAgent &
     save.agents[agent.id].encountered = true;
   }
   save.stats.totalCrits = 15;
+  save.stats.totalPluginsInstalled = 8;
+  for (const pl of PLUGINS) {
+    save.stats.pluginsInstalled[pl.id] = 1;
+  }
+  save.stats.counterWins = 1;
+  save.stats.hardPluginWins = 1;
 
   const secondEval = evaluateAchievements(save);
-  assert.equal(secondEval.newlyUnlocked.length, 8);
+  assert.equal(secondEval.newlyUnlocked.length, 12);
   for (const ach of ACHIEVEMENTS) {
     assert.equal(save.achievements[ach.id].unlocked, true, `Achievement ${ach.id} should be unlocked`);
     assert.ok(typeof save.achievements[ach.id].unlockedAt === 'string' && save.achievements[ach.id].unlockedAt.length > 0);
@@ -500,7 +521,7 @@ assert.ok(blockerAgent && rlAgent && appleAgent && delayedAgent && recoilAgent &
   const thirdEval = evaluateAchievements(save);
   assert.equal(thirdEval.newlyUnlocked.length, 0);
   assert.equal(save.achievements.first_victory.unlockedAt, sentinelTs);
-  console.log('PASS [18/18]: All 10 ACHIEVEMENTS unlock deterministically and preserve initial unlockedAt.');
+  console.log('PASS [18/30]: All 14 ACHIEVEMENTS unlock deterministically and preserve initial unlockedAt.');
 }
 
 // ==================== v3.5 PHASE 1 + PHASE 2 REGRESSION TESTS (19..24) ====================
@@ -690,7 +711,244 @@ const byId = (id) => AGENTS.find(a => a.id === id);
   assert.equal(getMutedPref(throwingStorage), false);
   assert.doesNotThrow(() => setTutorialSeen(true, throwingStorage));
   assert.doesNotThrow(() => setMutedPref(true, throwingStorage));
-  console.log('PASS [24/24]: storage.js v3.5 SSOT wrappers, export/import, and blocked-storage safety verified.');
+  console.log('PASS [24/30]: storage.js v3.5 SSOT wrappers, export/import, and blocked-storage safety verified.');
 }
 
-console.log('\nALL 24 ENGINE & v3.5 REGRESSION TESTS PASSED!');
+// ==================== v4.0 MCP PLUGIN & COMBAT TEMPO REGRESSION TESTS (25..30) ====================
+
+{
+  // Test 25: Starting TK 38%, Second-Mover Momentum (+1 CP, +10% counter, -15% debuff), Guard Counter (+1 CP, +15%), tourneyPrechargeCp
+  const slow = byId('08_microsoft_copilot'); // SPD 55
+  const fast = byId('16_cursor'); // SPD 98
+  const st = createBattleState('08_microsoft_copilot', '16_cursor', { seed: 4005 });
+  assert.equal(st.fighters.player.tk, Math.round(slow.stats.tk * 0.38), 'Starting TK must be 38% of maxTk');
+  assert.equal(st.fighters.enemy.tk, Math.round(fast.stats.tk * 0.38));
+
+  // Turn 1: fast enemy hits slow player -> slow player gets +1 CP (second_mover) + +1 CP (turn end) = 2 CP + draft!
+  const turnRes = resolveTurn(st, slow.skills[0], fast.skills[0]);
+  const turnEv = turnRes.events || turnRes;
+  assert.ok(turnEv.some(e => e.type === 'CP_GAIN' && e.side === 'player' && e.reason === 'second_mover'), '2nd mover hit must emit CP_GAIN');
+  assert.equal(st.cp.player, 2, '2nd mover should reach 2 CP after Turn 1 (hit +1 & turn end +1)');
+  assert.equal(st.cp.enemy, 1, '1st mover should only have 1 CP after Turn 1');
+  assert.equal(st.pluginDrafts.player.length, 3, '2nd mover reaching 2 CP must automatically receive 3-choice draft');
+  assert.equal(st.counterActionTriggered.player, true, '2nd mover counter action must be flagged');
+
+  // Guard Counter: player guards enemy attack -> guardCounterReady = true + COUNTER_READY + +1 CP
+  const gs = createBattleState('08_microsoft_copilot', '16_cursor', { seed: 4002 });
+  const gRes = resolveTurn(gs, GUARD_ACTION, fast.skills[0]);
+  const gEv = gRes.events || gRes;
+  assert.ok(gEv.some(e => e.type === 'COUNTER_READY' && e.side === 'player'), 'Blocking an attack with Guard must emit COUNTER_READY');
+  assert.equal(gs.fighters.player.guardCounterReady, true, 'guardCounterReady must be active for next attack');
+  assert.ok(gs.cp.player >= 2, 'Guarding an attack must award guard CP bonus');
+
+  // Tournament Precharge Core reward
+  const ts = createBattleState('08_microsoft_copilot', '16_cursor', { seed: 4003, tourneyPrechargeCp: true });
+  const openEv = applyOpeningPassives(ts);
+  assert.equal(ts.cp.player, 1, 'tourneyPrechargeCp must grant +1 CP at battle start');
+  assert.equal(ts.fighters.player.approval, true, 'tourneyPrechargeCp must grant opening approval shield');
+  assert.ok(openEv.some(e => e.type === 'CP_GAIN' && e.reason === 'tourney_precharge'));
+  console.log('PASS [25/30]: Starting TK 38%, Second-Mover Momentum, Guard Counter, and tourneyPrechargeCp verified.');
+}
+
+{
+  // Test 26: All 8 MCP plugins attach constraints, effective skill transforms, preview diff, and BLOCKED base-cost invariance
+  assert.equal(PLUGINS.length, 8);
+  const st = createBattleState('04_google_gemini_agent', '14_claude_code', { seed: 4010 });
+  const pf = st.fighters.player;
+
+  // prompt_cache on 35+ TK skill reduces effective cost by 12, but BLOCKED still checks original base cost >= 30!
+  const s35Idx = pf.agent.skills.findIndex(s => s.cost >= 30 && s.cost <= 40);
+  assert.ok(s35Idx >= 0);
+  const s35 = pf.agent.skills[s35Idx];
+  assert.equal(canAttachPlugin(pf, s35Idx, 'prompt_cache').ok, true);
+  const diff = getPluginPreviewDiff(pf, s35Idx, 'prompt_cache');
+  assert.equal(diff.costAfter, Math.max(10, s35.cost - 12));
+  assert.ok(diff.summaryTags.length > 0);
+
+  pf.plugins[s35Idx] = 'prompt_cache';
+  pf.tk = 100;
+  pf.debuff = { id: 'BLOCKED', turns: 2, justApplied: false };
+  const effS35 = getEffectiveSkill(pf, s35Idx);
+  assert.equal(getEffectiveSkillCost(pf, effS35), Math.max(10, s35.cost - 12));
+  assert.equal(canUseAction(pf, effS35).ok, false, 'prompt_cache must NOT bypass BLOCKED on >=30 base cost skill');
+
+  // overclock_burst on 25-TK attack adds +10 TK effective cost, but BLOCKED must NOT falsely lock base <30 skill!
+  const s25Idx = pf.agent.skills.findIndex(s => s.kind === 'attack' && s.cost > 0 && s.cost < 30);
+  if (s25Idx >= 0) {
+    pf.plugins[s25Idx] = 'overclock_burst';
+    const eff25 = getEffectiveSkill(pf, s25Idx);
+    assert.equal(getEffectiveSkillCost(pf, eff25), pf.agent.skills[s25Idx].cost + 10);
+    assert.equal(canUseAction(pf, eff25).ok, true, 'overclock_burst surcharge must NOT trigger BLOCKED on <30 base cost skill');
+  }
+
+  // turbo_priority cannot attach to 55 TK ultimate
+  const ultIdx = pf.agent.skills.findIndex(s => s.cost >= 50);
+  assert.equal(canAttachPlugin(pf, ultIdx, 'turbo_priority').ok, false, 'turbo_priority must reject >35 TK skills');
+  console.log('PASS [26/30]: All 8 MCP plugins, preview diff, and BLOCKED base-cost invariance verified.');
+}
+
+{
+  // Test 27: installSkillPlugin CP deduction, 1v1(2) & 3v3(3) install caps, deterministic serialization
+  const st = createBattleState('02_pickle', '01_meta_muse', { seed: 4020 });
+  assert.equal(getMaxPluginsAllowed(st), 2);
+  st.cp.player = 3;
+  ensurePluginDraft(st, 'player');
+  assert.equal(st.pluginDrafts.player.length, 3);
+  assert.equal(new Set(st.pluginDrafts.player).size, 3, 'Draft must contain 3 unique plugins');
+
+  // Find a valid pair from draft
+  const firstPid = st.pluginDrafts.player[0];
+  const firstIdx = st.fighters.player.agent.skills.findIndex((_, i) => canInstallPlugin(st, 'player', i, firstPid).ok);
+  assert.ok(firstIdx >= 0);
+  const res1 = installSkillPlugin(st, 'player', firstIdx, firstPid);
+  assert.equal(res1.ok, true);
+  assert.equal(st.cp.player, 1, 'Installing plugin must deduct 2 CP');
+  assert.equal(st.pluginsInstalledCount.player, 1);
+  assert.equal(st.fighters.player.plugins[firstIdx], firstPid);
+  assert.ok(res1.events.some(e => e.type === 'PLUGIN_INSTALLED' && e.pluginId === firstPid));
+
+  // Verify JSON serialization + clone preserves cp, plugins, pluginUses, guardCounterReady
+  st.fighters.player.guardCounterReady = true;
+  const serialized = serializeBattleState(st);
+  const restored = deserializeBattleState(serialized);
+  const cloned = cloneBattleState(st);
+  assert.equal(restored.cp.player, 1);
+  assert.equal(restored.fighters.player.plugins[firstIdx], firstPid);
+  assert.equal(restored.fighters.player.guardCounterReady, true);
+  assert.equal(cloned.fighters.player.plugins[firstIdx], firstPid);
+
+  // 2nd install reaches 1v1 cap of 2
+  st.cp.player = 3;
+  ensurePluginDraft(st, 'player');
+  assert.ok(!st.pluginDrafts.player.includes(firstPid), 'Already installed plugin should not appear in next draft');
+  const secondPid = st.pluginDrafts.player[0];
+  const secondIdx = st.fighters.player.agent.skills.findIndex((_, i) => canInstallPlugin(st, 'player', i, secondPid).ok);
+  assert.equal(installSkillPlugin(st, 'player', secondIdx, secondPid).ok, true);
+  assert.equal(st.pluginsInstalledCount.player, 2);
+
+  // 3rd install blocked in 1v1
+  st.cp.player = 3;
+  assert.equal(canInstallPlugin(st, 'player', 0, 'prompt_cache').ok, false, '1v1 must cap at 2 installed plugins');
+
+  // 3v3 allows 3 installs
+  const st3 = createTeamBattleState(
+    ['02_pickle', '18_naver_bird', '19_kakao_toktokbaksa'],
+    ['04_google_gemini_agent', '09_manus', '11_perplexity'],
+    { seed: 4021 }
+  );
+  assert.equal(getMaxPluginsAllowed(st3), 3);
+  console.log('PASS [27/30]: installSkillPlugin CP deduction, 1v1/3v3 caps, unique draft, and serialization verified.');
+}
+
+{
+  // Test 28: Plugin edge cases — overclock_burst recoil threshold, mirror_sandbox 2-use cap, siphon_webhook 0-TK non-conjuring, parallel_thread 2-hit shield break
+  // 28a) overclock_burst recoil triggers threshold passive (02_pickle dawn_reset at <=40% HP)
+  const s1 = createBattleState('02_pickle', '01_meta_muse', { rng: () => 0.5 });
+  s1.fighters.player.plugins[0] = 'overclock_burst';
+  s1.fighters.player.tk = 100;
+  s1.fighters.player.hp = Math.floor(s1.fighters.player.maxHp * 0.43);
+  const ev1 = executeSingleAction(s1, 'player', s1.fighters.player.agent.skills[0], true);
+  assert.ok(ev1.some(e => e.type === 'PASSIVE_TRIGGER' && e.side === 'player'), 'overclock_burst recoil must trigger threshold passive');
+
+  // 28b) mirror_sandbox caps at 2 uses per skill
+  const s2 = createBattleState('01_meta_muse', '02_pickle', { rng: () => 0.5 });
+  s2.fighters.player.plugins[0] = 'mirror_sandbox';
+  s2.fighters.player.tk = 100;
+  for (let i = 0; i < 3; i++) {
+    s2.fighters.player.approval = false;
+    s2.fighters.player.debuff = { id: 'OVERLOAD', turns: 2, justApplied: false };
+    executeSingleAction(s2, 'player', s2.fighters.player.agent.skills[0], true);
+    if (i < 2) {
+      assert.equal(s2.fighters.player.approval, true, `mirror_sandbox use #${i + 1} must grant approval`);
+      assert.equal(s2.fighters.player.debuff, null, `mirror_sandbox use #${i + 1} must cleanse debuff`);
+    } else {
+      assert.equal(s2.fighters.player.approval, false, 'mirror_sandbox must stop after 2 uses');
+      assert.ok(s2.fighters.player.debuff !== null, 'mirror_sandbox must not cleanse on 3rd use');
+    }
+  }
+
+  // 28c) siphon_webhook never conjures TK from 0-TK target
+  const s3 = createBattleState('14_claude_code', '01_meta_muse', { rng: () => 0.5 });
+  s3.fighters.player.plugins[0] = 'siphon_webhook';
+  s3.fighters.player.tk = 20;
+  s3.fighters.enemy.tk = 0;
+  executeSingleAction(s3, 'player', s3.fighters.player.agent.skills[0], true);
+  assert.equal(s3.fighters.enemy.tk, 0);
+  // 0-TK basic adds +10 TK charge (20 -> 30), NOT stolen TK from 0-TK enemy!
+  assert.equal(s3.fighters.player.tk, 30, 'siphon_webhook must not conjure TK from 0-TK opponent');
+
+  // 28d) parallel_thread splits 1-hit skill into 2 hits and breaks 1-hit approval shield on hit 1
+  const s4 = createBattleState('14_claude_code', '01_meta_muse', { rng: () => 0.5 });
+  s4.fighters.player.plugins[0] = 'parallel_thread';
+  s4.fighters.enemy.approval = true;
+  const ev4 = executeSingleAction(s4, 'player', s4.fighters.player.agent.skills[0], true);
+  const dmgEv = ev4.find(e => e.type === 'DAMAGE');
+  assert.ok(dmgEv && Array.isArray(dmgEv.hits) && dmgEv.hits.length === 2, 'parallel_thread must emit 2 hits inside DAMAGE event');
+  assert.equal(dmgEv.pluginId, 'parallel_thread');
+  assert.equal(s4.fighters.enemy.approval, false, 'parallel_thread hit 1 must break approval shield');
+  console.log('PASS [28/30]: overclock_burst recoil, mirror_sandbox 2-use cap, siphon_webhook 0-TK clamp, and parallel_thread 2-hit verified.');
+}
+
+{
+  // Test 29: AI chooseAiPluginInstall across easy/normal/hard (Expectimax rollout)
+  const st = createBattleState('18_naver_bird', '08_microsoft_copilot', { seed: 4030 });
+  st.cp.enemy = 2;
+  ensurePluginDraft(st, 'enemy');
+  const t0 = performance.now();
+  const hardPick = chooseAiPluginInstall(st, 'enemy', 'hard');
+  const dt = performance.now() - t0;
+  assert.ok(hardPick && Number.isInteger(hardPick.skillIdx) && PLUGIN_MAP[hardPick.pluginId], 'Hard AI must choose a valid plugin install');
+  assert.equal(canInstallPlugin(st, 'enemy', hardPick.skillIdx, hardPick.pluginId).ok, true);
+  assert.ok(dt < 50, `Hard AI plugin rollout must be fast (<50ms), took ${dt.toFixed(2)}ms`);
+
+  const normPick = chooseAiPluginInstall(st, 'enemy', 'normal');
+  assert.ok(normPick && canInstallPlugin(st, 'enemy', normPick.skillIdx, normPick.pluginId).ok);
+  console.log(`PASS [29/30]: AI chooseAiPluginInstall (Hard Expectimax ${dt.toFixed(2)}ms & Normal) verified.`);
+}
+
+{
+  // Test 30: storage.js v4.0 plugin/counter/hardPlugin tracking + v3.5 legacy save backward compatibility
+  const backing = new Map();
+  const mockStorage = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => { backing.set(k, String(v)); },
+    removeItem: (k) => { backing.delete(k); }
+  };
+
+  // Legacy v3.5 save (missing v4.0 stats & 4 new achievements) loads cleanly
+  const legacyV35 = {
+    version: 3,
+    stats: { totalBattles: 5, totalWins: 3, totalLosses: 2 },
+    agents: { '02_pickle': { encountered: true, used: true, wins: 3, losses: 2 } },
+    achievements: { first_victory: { unlocked: true, unlockedAt: '2026-01-01T00:00:00.000Z' } }
+  };
+  mockStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(legacyV35));
+  const migrated = loadSave(mockStorage);
+  assert.equal(migrated.stats.totalWins, 3);
+  assert.equal(migrated.stats.totalPluginsInstalled, 0);
+  assert.equal(Object.keys(migrated.stats.pluginsInstalled).length, 8);
+  assert.equal(Object.keys(migrated.achievements).length, 14);
+  assert.equal(migrated.achievements.first_victory.unlocked, true);
+
+  // Record Hard-AI victory with installed plugins + counter trigger
+  const bs = createBattleState('08_microsoft_copilot', '16_cursor', { seed: 4040 });
+  bs.installedPluginIds.player = ['guardrail_counter', 'turbo_priority'];
+  bs.counterActionTriggered.player = true;
+  const rec = recordBattleOutcome({
+    mode: 'single',
+    winner: 'player',
+    battleState: bs,
+    difficulty: 'hard'
+  }, mockStorage);
+  assert.equal(rec.save.stats.totalPluginsInstalled, 2);
+  assert.equal(rec.save.stats.pluginsInstalled.guardrail_counter, 1);
+  assert.equal(rec.save.stats.pluginsWon.turbo_priority, 1);
+  assert.equal(rec.save.stats.counterWins, 1);
+  assert.equal(rec.save.stats.hardPluginWins, 1);
+  assert.ok(rec.newlyUnlocked.some(a => a.id === 'plugin_first'));
+  assert.ok(rec.newlyUnlocked.some(a => a.id === 'comeback_counter'));
+  assert.ok(rec.newlyUnlocked.some(a => a.id === 'overclock_master'));
+  console.log('PASS [30/30]: storage.js v4.0 plugin/counter/hardPlugin stats & legacy v3.5 save migration verified.');
+}
+
+console.log('\nALL 30 ENGINE & v4.0 REGRESSION TESTS PASSED!');

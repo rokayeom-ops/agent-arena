@@ -82,7 +82,7 @@ export class LobbyController {
       diffGrp?.classList.add('hidden');
       if (hint) {
         hint.classList.remove('hidden');
-        hint.textContent = `👥 한 PC 1P·2P 교대 대전 (현재 ${this.store.multiScore.p1}승 : ${this.store.multiScore.p2}승)`;
+        hint.textContent = `👥 한 PC 1P·2P 교대 · 후공 반격 +10% · +1 CP & MCP 플러그인 (${this.store.multiScore.p1}승 : ${this.store.multiScore.p2}승)`;
       }
       if (randBtn) randBtn.textContent = '🎲 양측 랜덤';
       if (startBtn) startBtn.textContent = '⚔️ 1P vs 2P 로컬 결투 시작';

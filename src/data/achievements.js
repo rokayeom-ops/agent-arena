@@ -82,6 +82,39 @@ export const ACHIEVEMENTS = [
     desc: 'AI 대전 누적 치명타 15회 달성',
     target: 15,
     getProgress: (save) => save?.stats?.totalCrits ?? 0
+  },
+  {
+    id: 'plugin_first',
+    icon: '🔌',
+    name: '첫 핫플러그',
+    desc: '전투 중 스킬 강화 플러그인을 처음으로 장착하기',
+    target: 1,
+    getProgress: (save) => save?.stats?.totalPluginsInstalled ?? 0
+  },
+  {
+    id: 'plugin_collector',
+    icon: '🧩',
+    name: '풀스택 엔지니어',
+    desc: '8종의 MCP 플러그인을 모두 1회 이상 장착하기',
+    target: 8,
+    getProgress: (save) => Object.values(save?.stats?.pluginsInstalled ?? {})
+      .filter(n => (Number(n) || 0) > 0).length
+  },
+  {
+    id: 'comeback_counter',
+    icon: '🛡️',
+    name: '역전의 카운터',
+    desc: '후공 리액션 또는 카운터 플러그인으로 승리하기',
+    target: 1,
+    getProgress: (save) => save?.stats?.counterWins ?? 0
+  },
+  {
+    id: 'overclock_master',
+    icon: '💥',
+    name: '마스터 오버클럭',
+    desc: '마스터 AI 상대로 플러그인 장착 후 승리하기',
+    target: 1,
+    getProgress: (save) => save?.stats?.hardPluginWins ?? 0
   }
 ];
 

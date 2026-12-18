@@ -4,6 +4,17 @@ import { ACHIEVEMENTS, evaluateAchievements } from '../data/achievements.js';
 
 export const SAVE_STORAGE_KEY = 'aa_save_v3';
 
+export const PLUGIN_IDS = [
+  'turbo_priority',
+  'parallel_thread',
+  'prompt_cache',
+  'guardrail_counter',
+  'glitch_payload',
+  'siphon_webhook',
+  'overclock_burst',
+  'mirror_sandbox'
+];
+
 const LEGACY_TUTORIAL_KEY = 'aa_tutorial_seen';
 const LEGACY_TOURNEY_BEST_KEY = 'aa_tourney_best';
 const LEGACY_MUTED_KEY = 'aa_muted';
@@ -69,6 +80,13 @@ export function createDefaultSave() {
     synergiesTriggered[syn.id] = 0;
   }
 
+  const pluginsInstalled = {};
+  const pluginsWon = {};
+  for (const pid of PLUGIN_IDS) {
+    pluginsInstalled[pid] = 0;
+    pluginsWon[pid] = 0;
+  }
+
   const agents = {};
   for (const agent of AGENTS) {
     agents[agent.id] = createDefaultAgentRecord();
@@ -104,6 +122,11 @@ export function createDefaultSave() {
         hard: { wins: 0, losses: 0 }
       },
       synergiesTriggered,
+      pluginsInstalled,
+      pluginsWon,
+      totalPluginsInstalled: 0,
+      counterWins: 0,
+      hardPluginWins: 0,
       totalDamageDealt: 0,
       maxSingleHit: 0,
       totalCrits: 0
@@ -209,6 +232,23 @@ function normalizeSaveObject(parsed) {
   for (const syn of SYNERGIES) {
     base.stats.synergiesTriggered[syn.id] = toNonNegInt(pSyns[syn.id]);
   }
+
+  const pPluginsInstalled = pStats.pluginsInstalled && typeof pStats.pluginsInstalled === 'object' && !Array.isArray(pStats.pluginsInstalled)
+    ? pStats.pluginsInstalled
+    : {};
+  const pPluginsWon = pStats.pluginsWon && typeof pStats.pluginsWon === 'object' && !Array.isArray(pStats.pluginsWon)
+    ? pStats.pluginsWon
+    : {};
+  let pluginInstallSum = 0;
+  for (const pid of PLUGIN_IDS) {
+    const installedCount = toNonNegInt(pPluginsInstalled[pid]);
+    base.stats.pluginsInstalled[pid] = installedCount;
+    base.stats.pluginsWon[pid] = toNonNegInt(pPluginsWon[pid]);
+    pluginInstallSum += installedCount;
+  }
+  base.stats.totalPluginsInstalled = Math.max(toNonNegInt(pStats.totalPluginsInstalled), pluginInstallSum);
+  base.stats.counterWins = toNonNegInt(pStats.counterWins);
+  base.stats.hardPluginWins = toNonNegInt(pStats.hardPluginWins);
 
   const pAgents = parsed.agents && typeof parsed.agents === 'object' ? parsed.agents : {};
   for (const agent of AGENTS) {
@@ -537,6 +577,27 @@ export function recordBattleOutcome(
       }
     }
 
+    const pPlugins = Array.isArray(battleState?.installedPluginIds?.player)
+      ? battleState.installedPluginIds.player
+      : [];
+    let validPluginsCount = 0;
+    for (const pid of pPlugins) {
+      if (typeof pid === 'string' && Object.prototype.hasOwnProperty.call(save.stats.pluginsInstalled, pid)) {
+        save.stats.pluginsInstalled[pid] += 1;
+        save.stats.totalPluginsInstalled += 1;
+        validPluginsCount += 1;
+        if (isWin) {
+          save.stats.pluginsWon[pid] += 1;
+        }
+      }
+    }
+    if (isWin && battleState?.counterActionTriggered?.player) {
+      save.stats.counterWins += 1;
+    }
+    if (isWin && difficulty === 'hard' && validPluginsCount > 0) {
+      save.stats.hardPluginWins += 1;
+    }
+
     const seenPlayerIds = new Set();
     for (const pf of playerTeam) {
       if (!pf?.id || !save.agents[pf.id]) continue;
@@ -584,11 +645,13 @@ export function getCodexSummary(save) {
   const agents = Object.values(s.agents || {});
   const achievements = Object.values(s.achievements || {});
   const synCounts = Object.values(s.stats?.synergiesTriggered || {});
+  const pluginCounts = Object.values(s.stats?.pluginsInstalled || {});
 
   const encounteredCount = agents.filter(a => a?.encountered === true).length;
   const usedCount = agents.filter(a => a?.used === true).length;
   const unlockedAchievements = achievements.filter(a => a?.unlocked === true).length;
   const synergiesTriggeredCount = synCounts.filter(n => (Number(n) || 0) > 0).length;
+  const pluginsInstalledCount = pluginCounts.filter(n => (Number(n) || 0) > 0).length;
 
   const totalBattles = toNonNegInt(s.stats?.totalBattles);
   const totalWins = toNonNegInt(s.stats?.totalWins);
@@ -603,6 +666,9 @@ export function getCodexSummary(save) {
     totalAchievements: ACHIEVEMENTS.length,
     synergiesTriggeredCount,
     totalSynergies: SYNERGIES.length,
+    pluginsInstalledCount,
+    totalPlugins: PLUGIN_IDS.length,
+    totalPluginsInstalled: toNonNegInt(s.stats?.totalPluginsInstalled),
     totalBattles,
     totalWins,
     totalLosses,

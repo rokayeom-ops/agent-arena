@@ -221,7 +221,7 @@ async function run() {
       mobileBtnHidden: getComputedStyle(document.getElementById('btnBattleMenu')).display === 'none'
     })`);
 
-    assert.ok(desktopInfo.title.includes('v3.5'), `Expected v3.5 title, got ${desktopInfo.title}`);
+    assert.ok(desktopInfo.title.includes('v4.0'), `Expected v4.0 title, got ${desktopInfo.title}`);
     assert.equal(desktopInfo.overflowX, false, 'Desktop 1280x800 must have zero horizontal overflow');
     assert.equal(desktopInfo.rosterCount, 20, 'Desktop roster must show all 20 agents');
     assert.ok(desktopInfo.thumbSrcs.every(s => s && s.includes('/thumbs/') && s.endsWith('.webp')), 'Roster must use 1:1 WebP thumbs');
@@ -251,22 +251,31 @@ async function run() {
     assert.equal(codexCheck.agentCards, 20);
     assert.equal(codexCheck.hasExport, true);
     assert.equal(codexCheck.hasImport, true);
+    // Switch to Codex Plugins tab (4th tab) & verify 8 plugin cards + 14 achievements
+    await cdp.eval(`document.querySelector('#codexTabs [data-ctab="plugins"]').click();`);
+    await sleep(200);
+    const codexPlugins = await cdp.eval(`({
+      pluginCards: document.querySelectorAll('#codexTabPlugins .codex-plugin-card').length,
+      achTabLabel: document.querySelector('#codexTabs [data-ctab="achievements"]')?.textContent?.trim()
+    })`);
+    assert.equal(codexPlugins.pluginCards, 8, 'Codex plugins tab must display all 8 MCP plugins');
+    assert.ok(codexPlugins.achTabLabel.includes('14'), `Expected 14 achievements in tab label, got: ${codexPlugins.achTabLabel}`);
     await cdp.screenshot('02_desktop_codex');
     await cdp.eval(`document.getElementById('btnCloseCodexModal').click();`);
     await sleep(200);
 
-    // Audio mixer 25 WAV text + defeat button
+    // Audio mixer 27 WAV text + defeat button
     await cdp.eval(`document.getElementById('btnAudioMixerLobby').click();`);
     await sleep(250);
     const mixerCheck = await cdp.eval(`({
       title: document.querySelector('.track-preview-title')?.textContent?.trim(),
       tracks: [...document.querySelectorAll('#trackPreviewGrid button')].map(b => b.dataset.track)
     })`);
-    assert.ok(mixerCheck.title.includes('25종 WAV'), `Expected 25종 WAV in mixer, got: ${mixerCheck.title}`);
+    assert.ok(mixerCheck.title.includes('27종 WAV'), `Expected 27종 WAV in mixer, got: ${mixerCheck.title}`);
     assert.ok(mixerCheck.tracks.includes('defeat'), 'Audio mixer must include defeat preview track');
     await cdp.eval(`document.getElementById('btnCloseAudioModal').click();`);
     await sleep(200);
-    console.log('PASS [E2E 2/7]: Codex modal (20 cards + Export/Import) and Audio Mixer (25 WAV + defeat) verified.');
+    console.log('PASS [E2E 2/8]: Codex modal (20 agents + 8 plugins + 14 achievements + Export/Import) and Audio Mixer (27 WAV + defeat) verified.');
 
     // ==================== 3. 3vs3 SYNERGY BATTLE & ENEMY SYNERGY HUD CHIP ====================
     await cdp.eval(`
@@ -403,13 +412,103 @@ async function run() {
     })()`);
     assert.equal(chaosCheck.rosterCount, 20, 'Chaos boot with corrupt localStorage must still render full lobby');
     assert.equal(chaosCheck.appAlive, true, 'App must stay alive after WebGL context lost/restored events');
-    console.log('PASS [E2E 7/7]: Chaos boot (corrupt localStorage + WebGL context lost/restored) verified.');
+    console.log('PASS [E2E 7/8]: Chaos boot (corrupt localStorage + WebGL context lost/restored) verified.');
+
+    // ==================== 8. IN-BATTLE MCP PLUGIN HOT-PLUG E2E FLOW ====================
+    await setViewport(1280, 800, false);
+    await loadPage(`localStorage.clear(); localStorage.setItem('aa_tutorial_seen', '1');`);
+    // Pick slow MS Copilot (player) vs fast Cursor (enemy) so player hits 2 CP on Turn 1!
+    await cdp.eval(`
+      const app = window.__agentArenaApp;
+      app.store.mode = 'single';
+      app.store.playerAgentId = '08_microsoft_copilot';
+      app.store.enemyAgentId = '16_cursor';
+      app.lobby.renderLobby();
+      document.getElementById('btnStartBattle').click();
+    `);
+    await sleep(1400);
+    // Speed up battle animations to 2x & play Turn 1 (Guard) so player gets 2+ CP cleanly
+    await cdp.eval(`
+      document.getElementById('btnSpeed').click();
+      document.getElementById('btnGuard').click();
+    `);
+    // Wait until Turn 2 command dock is unlocked and CP >= 2
+    for (let i = 0; i < 30; i++) {
+      await sleep(300);
+      const ready = await cdp.eval(`(() => {
+        const app = window.__agentArenaApp;
+        const btn = document.getElementById('btnPlugin');
+        return !app.store.busy && app.store.battleState && app.store.battleState.cp.player >= 2 && btn && !btn.disabled;
+      })()`);
+      if (ready) break;
+    }
+
+    const pluginReadyState = await cdp.eval(`({
+      cp: window.__agentArenaApp.store.battleState?.cp?.player,
+      turn: window.__agentArenaApp.store.battleState?.turn,
+      btnDisabled: document.getElementById('btnPlugin')?.disabled,
+      btnReadyClass: document.getElementById('btnPlugin')?.classList.contains('plugin-ready'),
+      cpPipsCount: document.querySelectorAll('#playerHud .cp-pip').length,
+      cpFilledCount: document.querySelectorAll('#playerHud .cp-pip.filled').length
+    })`);
+    assert.ok(pluginReadyState.cp >= 2, `Expected player CP >= 2 after Turn 1 Guard/2nd-mover, got ${JSON.stringify(pluginReadyState)}`);
+    assert.equal(pluginReadyState.btnDisabled, false, '#btnPlugin must be enabled when CP >= 2');
+    assert.equal(pluginReadyState.btnReadyClass, true, '#btnPlugin must have .plugin-ready glow class');
+    assert.equal(pluginReadyState.cpPipsCount, 3, 'Fighter HUD must render 3 CP pips');
+    assert.ok(pluginReadyState.cpFilledCount >= 2, 'At least 2 CP pips must be filled');
+
+    // Open #pluginModal
+    await cdp.eval(`document.getElementById('btnPlugin').click();`);
+    await sleep(300);
+    const modalState = await cdp.eval(`({
+      visible: !document.getElementById('pluginModal').classList.contains('hidden'),
+      draftCards: document.querySelectorAll('#pluginDraftGrid .plugin-draft-card').length,
+      skillCards: document.querySelectorAll('#pluginSkillGrid .plugin-skill-card').length
+    })`);
+    assert.equal(modalState.visible, true, '#pluginModal must open');
+    assert.equal(modalState.draftCards, 3, '#pluginModal must show 3 draft plugin cards');
+    assert.equal(modalState.skillCards, 4, '#pluginModal must show 4 skill cards');
+
+    // Select first enabled skill card & verify Before->After preview bar + confirm button enabled
+    await cdp.eval(`
+      const firstSkill = document.querySelector('#pluginSkillGrid .plugin-skill-card:not(:disabled)');
+      if (firstSkill) firstSkill.click();
+    `);
+    await sleep(250);
+    const previewCheck = await cdp.eval(`({
+      previewVisible: !document.getElementById('pluginPreviewBar').classList.contains('hidden'),
+      confirmDisabled: document.getElementById('btnConfirmPlugin').disabled
+    })`);
+    assert.equal(previewCheck.previewVisible, true, '#pluginPreviewBar must display Before->After preview');
+    assert.equal(previewCheck.confirmDisabled, false, '#btnConfirmPlugin must be enabled after selecting skill');
+    await cdp.screenshot('07_desktop_plugin_modal');
+
+    // Install plugin (Free Action — must NOT advance turn!)
+    const turnBeforeInstall = pluginReadyState.turn;
+    await cdp.eval(`document.getElementById('btnConfirmPlugin').click();`);
+    await sleep(600);
+    const afterInstall = await cdp.eval(`({
+      modalClosed: document.getElementById('pluginModal').classList.contains('hidden'),
+      sameTurn: window.__agentArenaApp.store.battleState?.turn === ${turnBeforeInstall},
+      cpAfter: window.__agentArenaApp.store.battleState?.cp?.player,
+      installedCount: window.__agentArenaApp.store.battleState?.pluginsInstalledCount?.player,
+      hasPluginBtnCount: document.querySelectorAll('#skillGrid .skill-btn.has-plugin').length,
+      pluginChipCount: document.querySelectorAll('#skillGrid .sb-plugin-chip').length
+    })`);
+    assert.equal(afterInstall.modalClosed, true, '#pluginModal must close after install');
+    assert.equal(afterInstall.sameTurn, true, 'Plugin install must be a Free Action (same turn!)');
+    assert.equal(afterInstall.installedCount, 1, 'pluginsInstalledCount must be 1');
+    assert.equal(afterInstall.cpAfter, pluginReadyState.cp - 2, 'Plugin install must deduct exactly 2 CP');
+    assert.equal(afterInstall.hasPluginBtnCount, 1, 'Command dock must highlight upgraded skill with .has-plugin');
+    assert.equal(afterInstall.pluginChipCount, 1, 'Command dock must display .sb-plugin-chip badge');
+    await cdp.screenshot('08_desktop_plugin_installed_hud');
+    console.log('PASS [E2E 8/8]: In-battle MCP Plugin Hot-Plug (CP>=2 -> #pluginModal 3-draft -> Before/After preview -> Free Action install -> HUD chip) verified.');
 
     assert.equal(consoleErrors.length, 0, `Console errors found: ${consoleErrors.join(' | ')}`);
     assert.equal(pageErrors.length, 0, `Page errors found: ${pageErrors.join(' | ')}`);
     assert.equal(failedRequests.length, 0, `Failed network requests: ${failedRequests.join(' | ')}`);
 
-    console.log('\nALL 7 E2E GATE SUITES PASSED! (0 console errors, 0 page errors, 0 failed network requests)');
+    console.log('\nALL 8 E2E GATE SUITES PASSED! (0 console errors, 0 page errors, 0 failed network requests)');
   } finally {
     if (cdp) cdp.close();
     if (chromeProc) try { chromeProc.kill(); } catch {}

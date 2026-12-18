@@ -4,6 +4,16 @@ import { AGENT_FLAVOR } from '../data/flavor.js';
 import { SYNERGIES, getAgentSynergies } from '../data/synergies.js';
 import { ACHIEVEMENTS } from '../data/achievements.js';
 import {
+  PLUGINS,
+  PLUGIN_MAP,
+  MAX_CP,
+  PLUGIN_INSTALL_COST,
+  canAttachPlugin,
+  getPluginPreviewDiff,
+  getInstalledPlugin,
+  getEffectiveSkill
+} from '../data/plugins.js';
+import {
   loadSave,
   resetSave,
   getCodexSummary,
@@ -12,7 +22,12 @@ import {
   exportSaveJson,
   importSaveJson
 } from '../engine/storage.js';
-import { getAliveBench } from '../engine/battleEngine.js';
+import {
+  getAliveBench,
+  ensurePluginDraft,
+  getMaxPluginsAllowed,
+  getEffectiveSkillCost
+} from '../engine/battleEngine.js';
 import { audio } from '../audio/synthAudio.js';
 import { downloadShareCard, copyResultText } from './shareCard.js';
 import { escapeHtml, renderThumbImg } from './appStore.js';
@@ -20,6 +35,7 @@ import { escapeHtml, renderThumbImg } from './appStore.js';
 const ALL_MODAL_IDS = [
   'battleMenuModal',
   'switchModal',
+  'pluginModal',
   'resultModal',
   'tutorialModal',
   'audioModal',
@@ -42,6 +58,7 @@ export class ModalsController {
     this.callbacks = callbacks;
 
     this._modalMeta = new Map(); // modalId -> { prevFocus, locked, onClose }
+    this._pluginModalState = null;
     this._codexResetTimer = null;
     this._saveNoteTimer = null;
     this._copyResultTimer = null;
@@ -173,6 +190,7 @@ export class ModalsController {
   closeAllBattleModals() {
     this.closeModal('resultModal', { force: true, restoreFocus: false });
     this.closeModal('switchModal', { force: true, restoreFocus: false });
+    this.closeModal('pluginModal', { force: true, restoreFocus: false });
     this.closeModal('battleMenuModal', { force: true, restoreFocus: false });
   }
 
@@ -333,6 +351,199 @@ export class ModalsController {
     this.openModal('switchModal', { triggerEl, locked: forced });
   }
 
+  // ==================== v4.0 MCP PLUGIN HOT-PLUG MODAL ====================
+  openPluginModal(side = 'player', onInstallCallback = null, triggerEl = null) {
+    const state = this.store.battleState;
+    if (!state || state.winner || !state.fighters?.[side]) return;
+
+    const draftIds = ensurePluginDraft(state, side) || [];
+    const fighter = state.fighters[side];
+
+    let defaultPluginId = null;
+    for (const pid of draftIds) {
+      const p = PLUGIN_MAP[pid];
+      if (!p) continue;
+      if (fighter.agent.skills.some((_, idx) => canAttachPlugin(fighter, idx, p).ok)) {
+        defaultPluginId = pid;
+        break;
+      }
+    }
+    if (!defaultPluginId && draftIds.length > 0) {
+      defaultPluginId = draftIds[0];
+    }
+
+    this._pluginModalState = {
+      side,
+      draftIds: [...draftIds],
+      selectedPluginId: defaultPluginId,
+      selectedSkillIdx: null,
+      onInstall: onInstallCallback
+    };
+
+    this._renderPluginModal();
+    this.openModal('pluginModal', {
+      triggerEl,
+      onClose: () => {
+        this._pluginModalState = null;
+      }
+    });
+  }
+
+  closePluginModal() {
+    this.closeModal('pluginModal');
+  }
+
+  _renderPluginModal() {
+    const pm = this._pluginModalState;
+    const state = this.store.battleState;
+    if (!pm || !state || !state.fighters?.[pm.side]) return;
+
+    const { side, draftIds, selectedPluginId, selectedSkillIdx } = pm;
+    const fighter = state.fighters[side];
+    const cp = Number(state.cp?.[side]) || 0;
+    const installedCount = Number(state.pluginsInstalledCount?.[side]) || 0;
+    const maxAllowed = getMaxPluginsAllowed(state);
+    const sidePrefix = this.store.mode === 'multi'
+      ? (side === 'enemy' ? '🔴 2P' : '🔵 1P')
+      : '🔵 내 에이전트';
+
+    const titleEl = document.getElementById('pluginModalTitle');
+    if (titleEl) {
+      titleEl.textContent = `🔌 MCP 스킬 플러그인 핫플러그 — ${fighter.agent.name}`;
+    }
+
+    const metaEl = document.getElementById('pluginModalMeta');
+    if (metaEl) {
+      metaEl.innerHTML = `
+        <span>${sidePrefix} <strong>${escapeHtml(fighter.agent.name)}</strong></span>
+        <span>⚡ CP <strong>${cp}/${MAX_CP}</strong> (장착 -${PLUGIN_INSTALL_COST} CP)</span>
+        <span>🔌 장착 <strong>${installedCount}/${maxAllowed}</strong> · ✨ 턴 소모 없음</span>
+      `;
+    }
+
+    // STEP 1: 3 Draft Plugin Cards
+    const draftEl = document.getElementById('pluginDraftGrid');
+    if (draftEl) {
+      if (draftIds.length === 0) {
+        draftEl.innerHTML = '<div class="plugin-empty-note">현재 장착 가능한 드래프트 플러그인이 없습니다.</div>';
+      } else {
+        draftEl.innerHTML = draftIds.map((pid) => {
+          const p = PLUGIN_MAP[pid];
+          if (!p) return '';
+          const openCount = fighter.agent.skills.filter((_, idx) => canAttachPlugin(fighter, idx, p).ok).length;
+          const isSel = selectedPluginId === pid;
+          return `
+            <button type="button" class="plugin-draft-card ${isSel ? 'selected' : ''} ${openCount === 0 ? 'unavailable' : ''}" data-plugin-id="${escapeHtml(p.id)}" data-color="${escapeHtml(p.color)}" style="--plugin-col:${p.color};" ${openCount === 0 ? 'disabled' : ''}>
+              <div class="pd-head">
+                <span class="pd-name">${p.icon} ${escapeHtml(p.name)}</span>
+                <span class="pd-badge" style="border-color:${p.color};color:${p.glow};">${escapeHtml(p.badge)}</span>
+              </div>
+              <div class="pd-desc">${escapeHtml(p.desc)}</div>
+              <div class="pd-rule">${escapeHtml(p.ruleText)}</div>
+              <div class="pd-compat">${openCount > 0 ? `✓ 장착 가능 스킬 ${openCount}개` : '✕ 장착 가능 스킬 없음'}</div>
+            </button>
+          `;
+        }).join('');
+
+        draftEl.querySelectorAll('.plugin-draft-card:not(:disabled)').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            audio.playClick();
+            const nextPid = btn.dataset.pluginId;
+            pm.selectedPluginId = nextPid;
+            if (pm.selectedSkillIdx != null && !canAttachPlugin(fighter, pm.selectedSkillIdx, nextPid).ok) {
+              pm.selectedSkillIdx = null;
+            }
+            this._renderPluginModal();
+          });
+        });
+      }
+    }
+
+    // STEP 2: 4 Active Fighter Skill Slots
+    const skillEl = document.getElementById('pluginSkillGrid');
+    if (skillEl) {
+      skillEl.innerHTML = fighter.agent.skills.map((baseSkill, idx) => {
+        const eff = getEffectiveSkill(fighter, idx) || baseSkill;
+        const installedPl = getInstalledPlugin(fighter, idx);
+        const attachCheck = selectedPluginId
+          ? canAttachPlugin(fighter, idx, selectedPluginId)
+          : { ok: false, reason: '먼저 플러그인을 선택하세요' };
+        const st = TYPES[eff.type] || TYPES[fighter.agent.type];
+        const effCost = getEffectiveSkillCost(fighter, eff);
+        const hitsCount = eff.hits || 1;
+        const powLabel = eff.kind === 'support'
+          ? '보조'
+          : eff.kind === 'copy'
+            ? '복제'
+            : (hitsCount > 1 ? `위력 ${hitsCount}×${eff.power}` : `위력 ${eff.power}`);
+        const isSel = selectedSkillIdx === idx && attachCheck.ok;
+        const statusHtml = installedPl
+          ? `<span class="pd-badge" style="--plugin-col:${installedPl.color};border-color:${installedPl.color};color:${installedPl.glow};">장착됨 ${escapeHtml(installedPl.badge)}</span>`
+          : !attachCheck.ok
+            ? `<div class="ps-reason">${escapeHtml(attachCheck.reason)}</div>`
+            : '<div class="pd-compat">✓ 장착 가능</div>';
+
+        return `
+          <button type="button" class="plugin-skill-card ${isSel ? 'selected' : ''} ${attachCheck.ok ? '' : 'disabled'} ${installedPl ? 'has-plugin' : ''}" data-skill-idx="${idx}" style="--skill-col:${st.color};border-left-color:${st.color};" ${attachCheck.ok ? '' : 'disabled'}>
+            <div class="ps-head">
+              <span class="ps-name">${st.icon} [${idx + 1}] ${escapeHtml(eff.name)}</span>
+              <span class="ps-cost">${effCost} TK</span>
+            </div>
+            <div class="ps-meta">${powLabel}</div>
+            ${statusHtml}
+          </button>
+        `;
+      }).join('');
+
+      skillEl.querySelectorAll('.plugin-skill-card:not(:disabled)').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          audio.playClick();
+          pm.selectedSkillIdx = Number(btn.dataset.skillIdx);
+          this._renderPluginModal();
+        });
+      });
+    }
+
+    // STEP 3: Before -> After Preview Bar & Confirm Button
+    const previewEl = document.getElementById('pluginPreviewBar');
+    const confirmBtn = document.getElementById('btnConfirmPlugin');
+    const validSelection = Boolean(
+      selectedPluginId &&
+      selectedSkillIdx != null &&
+      canAttachPlugin(fighter, selectedSkillIdx, selectedPluginId).ok
+    );
+
+    if (previewEl) {
+      if (validSelection) {
+        const plugin = PLUGIN_MAP[selectedPluginId];
+        const skill = fighter.agent.skills[selectedSkillIdx];
+        const diff = getPluginPreviewDiff(fighter, selectedSkillIdx, selectedPluginId);
+        const tagsHtml = (diff.summaryTags || []).map((tag) =>
+          `<span class="plugin-diff-chip">${escapeHtml(tag)}</span>`
+        ).join('');
+        previewEl.innerHTML = `
+          <span>✨ <strong>【${escapeHtml(skill.name)}】</strong> + <strong style="color:${plugin.glow};">${plugin.icon} ${escapeHtml(plugin.name)}</strong></span>
+          ${tagsHtml}
+        `;
+        previewEl.classList.remove('hidden');
+      } else {
+        previewEl.classList.add('hidden');
+        previewEl.innerHTML = '';
+      }
+    }
+
+    if (confirmBtn) {
+      confirmBtn.disabled = !validSelection;
+      if (validSelection) {
+        const plugin = PLUGIN_MAP[selectedPluginId];
+        const skill = fighter.agent.skills[selectedSkillIdx];
+        confirmBtn.textContent = `⚡ 【${skill.name}】에 ${plugin.badge} 장착 (-${PLUGIN_INSTALL_COST} CP)`;
+      } else {
+        confirmBtn.textContent = '⚡ 플러그인 장착 완료';
+      }
+    }
+  }
+
   // ==================== RESULT MODAL ====================
   openResultModal() {
     this.openModal('resultModal', { locked: false });
@@ -394,6 +605,7 @@ export class ModalsController {
     });
     document.getElementById('codexTabAgents')?.classList.toggle('hidden', tabName !== 'agents');
     document.getElementById('codexTabSynergies')?.classList.toggle('hidden', tabName !== 'synergies');
+    document.getElementById('codexTabPlugins')?.classList.toggle('hidden', tabName !== 'plugins');
     document.getElementById('codexTabAchievements')?.classList.toggle('hidden', tabName !== 'achievements');
   }
 
@@ -486,7 +698,35 @@ export class ModalsController {
       `;
     }
 
-    // 3. Achievements Tab (10)
+    // 3. MCP Plugins Tab (8)
+    const pluginsEl = document.getElementById('codexTabPlugins');
+    if (pluginsEl) {
+      pluginsEl.innerHTML = `
+        <div class="codex-plugin-grid">
+          ${PLUGINS.map((pl) => {
+            const installed = Number(save.stats?.pluginsInstalled?.[pl.id]) || 0;
+            const won = Number(save.stats?.pluginsWon?.[pl.id]) || 0;
+            const wr = installed > 0 ? Math.round((won / installed) * 100) : 0;
+            return `
+              <div class="codex-plugin-card ${installed > 0 ? 'used' : 'unused'}" style="--plugin-col:${pl.color};border-color:${pl.color}55;">
+                <div class="cp-card-head">
+                  <span class="cp-card-name">${pl.icon} ${escapeHtml(pl.name)}</span>
+                  <span class="cp-card-badge" style="border-color:${pl.color};color:${pl.glow};">${escapeHtml(pl.badge)}</span>
+                </div>
+                <div class="cp-card-desc">${escapeHtml(pl.desc)}</div>
+                <div class="cp-card-rule">장착 조건: ${escapeHtml(pl.ruleText)}</div>
+                <div class="cp-card-stats">
+                  <span>장착 ${installed}회</span>
+                  <span>${installed > 0 ? `승리 ${won}회 · 승률 ${wr}%` : '미사용'}</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // 4. Achievements Tab (14)
     const achEl = document.getElementById('codexTabAchievements');
     if (achEl) {
       achEl.innerHTML = `
@@ -568,6 +808,31 @@ export class ModalsController {
       if (e.target.id === 'switchModal' && !this.store.forcedSwitchPending) {
         audio.playClick();
         this.closeModal('switchModal');
+      }
+    });
+
+    // 1b. v4.0 MCP Plugin Modal events
+    document.getElementById('btnClosePluginModal')?.addEventListener('click', () => {
+      audio.playClick();
+      this.closePluginModal();
+    });
+    document.getElementById('btnCancelPlugin')?.addEventListener('click', () => {
+      audio.playClick();
+      this.closePluginModal();
+    });
+    document.getElementById('pluginModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'pluginModal') {
+        audio.playClick();
+        this.closePluginModal();
+      }
+    });
+    document.getElementById('btnConfirmPlugin')?.addEventListener('click', () => {
+      const pm = this._pluginModalState;
+      if (!pm || pm.selectedPluginId == null || pm.selectedSkillIdx == null) return;
+      const { side, selectedSkillIdx, selectedPluginId, onInstall } = pm;
+      this.closeModal('pluginModal', { force: true, restoreFocus: true });
+      if (typeof onInstall === 'function') {
+        onInstall(side, selectedSkillIdx, selectedPluginId);
       }
     });
 
