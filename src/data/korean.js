@@ -2,7 +2,7 @@
 
 export function hasBatchim(word) {
   if (!word) return false;
-  const trimmed = String(word).trim().replace(/[)!?.…'"]+$/g, '');
+  const trimmed = String(word).trim().replace(/[\)\]】!?.…'"]+$/g, '');
   if (!trimmed) return false;
   const ch = trimmed.charCodeAt(trimmed.length - 1);
   // Hangul syllable block (가 ~ 힣)

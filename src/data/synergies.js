@@ -9,12 +9,12 @@ export const SYNERGIES = [
     glowHex: 0xa7f3d0,
     minCount: 2,
     members: ['02_pickle', '18_naver_bird', '19_kakao_toktokbaksa', '20_skt_aster_adot'],
-    effectText: '팀 전원 ATK +4% · SPD +6% · 개전 시 팀 전원 +8 TK',
+    effectText: '팀 전원 ATK +5% · SPD +7% · 개전 시 팀 전원 +10 TK',
     desc: '국내 대표 AI 및 한인 창업 에이전트 연대. 빠른 초동 템포와 풍부한 초기 토큰으로 주도권을 장악합니다.',
     effects: {
-      atkPct: 4,
-      spdPct: 6,
-      openingTk: 8
+      atkPct: 5,
+      spdPct: 7,
+      openingTk: 10
     }
   },
   {
@@ -44,11 +44,11 @@ export const SYNERGIES = [
     glowHex: 0xddd6fe,
     minCount: 2,
     members: ['04_google_gemini_agent', '07_grok_bot', '09_manus', '10_genspark', '11_perplexity'],
-    effectText: '팀 전원 공격 스킬 위력 +12% · 유료 스킬 소모 -4 TK',
+    effectText: '팀 전원 공격 스킬 위력 +7% · 유료 스킬 소모 -2 TK',
     desc: '실시간 검색·멀티모달·병렬 조사 지성 연합. 최적화된 프롬프트 라우팅으로 고코스트 스킬 연비를 개선합니다.',
     effects: {
-      skillPowerPct: 12,
-      tkCostReduce: 4
+      skillPowerPct: 7,
+      tkCostReduce: 2
     }
   },
   {

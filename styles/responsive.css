@@ -1,0 +1,810 @@
+/* ==================== AGENT ARENA v3.5 — RESPONSIVE & ACCESSIBILITY ==================== */
+
+@media (max-width: 1360px) {
+  .lobby-header { gap: 8px; }
+  .brand { gap: 7px; }
+  .brand-badge { font-size: 10px; letter-spacing: 0.05em; padding: 4px 8px; }
+  .brand h1 { font-size: 20px; letter-spacing: 0.04em; }
+  .mode-switcher { gap: 4px; padding: 3px; }
+  .mode-btn { padding: 6px 9px; font-size: 11.5px; }
+  .lobby-top-actions { gap: 4px; }
+  .lobby-top-actions .ghost-btn { padding: 6px 9px; font-size: 11.5px; }
+}
+
+@media (max-width: 1220px) {
+  .brand-badge { display: none; }
+}
+
+@media (max-width: 1180px) {
+  .brand-badge { display: none; }
+  .brand h1 { font-size: 20px; }
+  .mode-btn { padding: 6px 9px; font-size: 11.5px; }
+  .lobby-top-actions .ghost-btn { padding: 6px 10px; font-size: 11.5px; }
+  .lobby-layout { grid-template-columns: 290px 1fr 310px; }
+  .battle-top { grid-template-columns: 256px 1fr 256px; }
+}
+
+/* Medium desktop (861px–1080px): 1-column roster prevents agent name ellipsis truncation */
+@media (max-width: 1080px) and (min-width: 861px) {
+  .roster-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 980px) and (min-width: 861px) {
+  .lobby-header { flex-wrap: wrap; gap: 6px; }
+  .lobby-layout { grid-template-columns: 268px 1fr 280px; gap: 10px; }
+}
+
+/* Hide desktop mouse-only hint on touch devices */
+@media (pointer: coarse) {
+  .preview-hint { display: none !important; }
+}
+
+/* ==================== MOBILE PORTRAIT (<= 860px) ==================== */
+@keyframes drawerSlideUp {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@media (max-width: 860px) {
+  /* Lobby: Stage-First Unobstructed 3D Showcase + Full-Height Overlay Drawers */
+  #lobbyScreen {
+    padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+    gap: 6px;
+  }
+
+  .lobby-header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: 6px;
+  }
+  .brand-badge { display: none; }
+  .brand h1 { font-size: 16px; letter-spacing: 0.04em; }
+  .btn-full { display: none; }
+  .btn-short { display: inline; }
+  .lobby-top-actions { flex-wrap: nowrap; gap: 4px; }
+  .lobby-top-actions .ghost-btn {
+    padding: 4px 6.5px;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+
+  /* Slim 1-row 4-mode switcher to maximize 3D showcase height */
+  .mode-switcher {
+    order: 3;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 3px;
+  }
+  .mode-btn {
+    padding: 6px 3px;
+    font-size: 11.5px;
+    text-align: center;
+  }
+  .mode-full { display: none; }
+  .mode-short { display: inline; }
+  .kbd-hint { display: none; }
+
+  .lobby-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Default STAGE View: Open 3D Showcase -> Drawer Trigger Tabs -> Matchup & Start CTA */
+  .lobby-stage-hud {
+    order: 1;
+    flex: 1 1 auto;
+    min-height: 150px;
+    padding: 0 0 2px;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .preview-hint { display: none; }
+  .mobile-hero-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px;
+    padding: 4px 10px;
+    background: rgba(4, 10, 26, 0.72);
+    border: 1px solid rgba(0, 240, 255, 0.28);
+    clip-path: var(--chamfer-sm);
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+  .mhb-name {
+    font-size: 12px;
+    font-weight: 800;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mhb-hint {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #7dd3fc;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .motion-tester {
+    gap: 5px;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .motion-tester .mini-btn {
+    padding: 6px 4px;
+    font-size: 11px;
+    min-height: 34px;
+    text-align: center;
+  }
+
+  .mobile-lobby-tabs {
+    order: 2;
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 6px;
+    pointer-events: auto;
+    flex-shrink: 0;
+  }
+  .ml-tab {
+    min-height: 42px;
+    padding: 8px 10px;
+    clip-path: var(--chamfer-sm);
+    border: 1.5px solid rgba(0, 240, 255, 0.55);
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.2), rgba(37, 99, 235, 0.36));
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 0 14px rgba(0, 240, 255, 0.2);
+  }
+  .ml-tab[data-mtab="detail"] {
+    border-color: rgba(168, 85, 247, 0.55);
+    background: linear-gradient(135deg, rgba(168, 85, 247, 0.2), rgba(15, 23, 42, 0.85));
+    color: #e2e8f0;
+    box-shadow: none;
+  }
+
+  /* Collapsed by default on Stage View! */
+  .lobby-roster {
+    display: none;
+  }
+
+  .lobby-detail {
+    order: 3;
+    flex: 0 0 auto;
+    padding: 8px 10px;
+  }
+  .lobby-detail #agentDetailBox {
+    display: none;
+  }
+  .lobby-detail .matchup-box {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .matchup-box { gap: 6px; }
+  .match-slot {
+    padding: 6px 7px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .match-slot:active {
+    border-color: var(--cyber-cyan);
+    background: rgba(0, 240, 255, 0.14);
+  }
+  .match-slot img { width: 30px; height: 30px; }
+  .match-slot .ms-name { font-size: 11.5px; }
+  .start-btn { padding: 11px 14px; font-size: 14px; }
+
+  /* ===== FULL-HEIGHT ROSTER DRAWER ===== */
+  .lobby-layout.mobile-drawer-roster .lobby-roster {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    width: 100%;
+    height: 100dvh;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    background: var(--scanline), rgba(4, 8, 22, 0.97);
+    border: none;
+    border-top: 2px solid var(--cyber-cyan);
+    clip-path: none;
+    backdrop-filter: blur(18px);
+    animation: drawerSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .lobby-layout.mobile-drawer-roster .lobby-roster .mobile-drawer-head,
+  .lobby-layout.mobile-drawer-roster .lobby-roster .mobile-drawer-footer {
+    display: flex;
+  }
+  .lobby-layout.mobile-drawer-roster .lobby-roster .mobile-drawer-3v3:not(.hidden) {
+    display: flex;
+  }
+
+  /* ===== FULL-HEIGHT DETAIL DRAWER ===== */
+  .lobby-layout.mobile-drawer-detail .lobby-detail {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    width: 100%;
+    height: 100dvh;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    background: var(--scanline), rgba(4, 8, 22, 0.97);
+    border: none;
+    border-top: 2px solid var(--cyber-violet);
+    clip-path: none;
+    backdrop-filter: blur(18px);
+    animation: drawerSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .lobby-layout.mobile-drawer-detail .lobby-detail .mobile-drawer-head,
+  .lobby-layout.mobile-drawer-detail .lobby-detail .mobile-drawer-footer {
+    display: flex;
+  }
+  .lobby-layout.mobile-drawer-detail .lobby-detail #agentDetailBox {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+  .lobby-layout.mobile-drawer-detail .lobby-detail .matchup-box {
+    display: none;
+  }
+
+  /* Drawer Shared Header & Footer */
+  .mobile-drawer-head {
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid rgba(0, 240, 255, 0.22);
+    flex-shrink: 0;
+  }
+  .mdh-title-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .mdh-title {
+    font-size: 14.5px;
+    font-weight: 900;
+    color: #f8fafc;
+    white-space: nowrap;
+  }
+  .mdh-sub {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #7dd3fc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mdh-close, .mdh-back {
+    min-height: 36px !important;
+    padding: 6px 12px !important;
+    font-size: 12px !important;
+    flex: 0 0 auto !important;
+  }
+  .mdh-close {
+    border-color: var(--cyber-cyan);
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(37, 99, 235, 0.45));
+    color: #fff;
+  }
+
+  .mobile-drawer-3v3 {
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    margin-bottom: 7px;
+    background: rgba(14, 26, 52, 0.8);
+    border: 1px solid rgba(0, 240, 255, 0.25);
+    clip-path: var(--chamfer-sm);
+    flex-shrink: 0;
+  }
+  .mobile-drawer-3v3 .md3-label {
+    font-size: 11px;
+    font-weight: 800;
+    color: #a5f3fc;
+  }
+  .mobile-drawer-3v3 .md3-slots {
+    display: flex;
+    gap: 6px;
+  }
+
+  .pick-mode-tabs { margin-bottom: 7px; flex-shrink: 0; }
+  .pick-tab { padding: 8px 8px; font-size: 12px; }
+
+  /* Full 2-row wrap type filters inside Full-Height Drawer -> ZERO right-edge clipping */
+  .type-filters {
+    display: flex;
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 5px;
+    padding: 0;
+    margin-bottom: 8px;
+    -webkit-mask-image: none;
+    mask-image: none;
+    flex-shrink: 0;
+  }
+  .tf-btn { flex-shrink: 0; font-size: 11px; padding: 5px 9px; }
+
+  .roster-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow-y: auto;
+    overflow-x: hidden;
+    gap: 7px;
+    padding-bottom: 6px;
+  }
+  .roster-item {
+    flex-direction: column;
+    text-align: center;
+    padding: 7px 4px;
+    gap: 4px;
+    min-height: 82px;
+    flex-shrink: 0;
+  }
+  .roster-thumb { width: 42px; height: 42px; }
+  .roster-info { width: 100%; }
+  .roster-name { font-size: 11.5px; }
+  .roster-type { font-size: 10px; }
+
+  .mobile-drawer-footer {
+    flex-direction: column;
+    gap: 7px;
+    padding-top: 8px;
+    margin-top: 6px;
+    border-top: 1px solid rgba(0, 240, 255, 0.25);
+    flex-shrink: 0;
+  }
+  .mdf-summary {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #cbd5e1;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mdf-actions {
+    display: grid;
+    grid-template-columns: 0.9fr 1.35fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .mdf-actions .ghost-btn {
+    min-height: 42px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+  }
+  .mdf-primary {
+    min-height: 42px;
+    padding: 8px 12px !important;
+    font-size: 13px !important;
+  }
+
+  /* Battle Screen: Compact 2-Column Top HUD + Center 3D + Thumb Dock */
+  #battleScreen {
+    padding: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+  }
+
+  .battle-top {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .player-hud { order: 1; }
+  .enemy-hud { order: 2; }
+  .battle-center-top {
+    order: 3;
+    grid-column: 1 / -1;
+    gap: 4px;
+  }
+
+  .fighter-hud {
+    padding: 8px 9px;
+    clip-path: var(--chamfer-sm);
+  }
+  .hud-head { gap: 6px; margin-bottom: 5px; }
+  .hud-portrait { width: 32px; height: 32px; }
+  .hud-name { font-size: 12.5px; }
+  .hud-type { font-size: 9.5px; padding: 1px 5px; }
+  .hud-spd { font-size: 9px; padding: 1px 4px; }
+  .hud-side { display: none; }
+  .action-callout { padding: 6px 10px; }
+  .ac-top { font-size: 10px; gap: 5px; }
+  .ac-skill { font-size: 14px; }
+  .ac-result { font-size: 11px; }
+  .last-action-strip { font-size: 10px; padding: 2px 8px; }
+  .bar-label { font-size: 10px; margin-bottom: 2px; }
+  .bar-track { height: 8px; }
+  .bar-track.tk { height: 6px; }
+  .status-row { min-height: 16px; margin-top: 4px; gap: 3px; }
+  .st-badge { font-size: 9px; padding: 1px 5px; }
+
+  .turn-pill {
+    font-size: 11px;
+    padding: 2px 12px;
+  }
+  .battle-utility {
+    flex-wrap: nowrap;
+    gap: 6px;
+    justify-content: center;
+    width: 100%;
+  }
+  .desktop-only-util { display: none !important; }
+  .util-btn {
+    min-height: 40px;
+    padding: 7px 11px;
+    font-size: 12px;
+    white-space: nowrap;
+    flex: 1 1 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .mobile-only-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .caption-bar {
+    font-size: 12px;
+    padding: 5px 12px;
+    width: 100%;
+    max-width: none;
+  }
+
+  /* Phase 1 Fix: Anchor .battle-log cleanly ABOVE command dock so it NEVER overlaps .battle-top / utility bar or #commandDock! */
+  .battle-log {
+    top: auto;
+    bottom: calc(248px + env(safe-area-inset-bottom));
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: min(196px, 28dvh);
+    z-index: 28;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.72), 0 0 18px rgba(0, 240, 255, 0.16);
+  }
+
+  .command-dock {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 8px 9px;
+    clip-path: var(--chamfer-md);
+  }
+  .dock-turn-banner {
+    font-size: 11.5px;
+    padding: 4px 10px;
+  }
+  .skill-grid { gap: 6px; }
+  .skill-btn {
+    padding: 8px 9px;
+    min-height: 54px;
+  }
+  .sb-name { font-size: 12px; }
+  .sb-cost { font-size: 10px; padding: 1px 5px; }
+  .sb-meta { font-size: 10.5px; margin-top: 3px; gap: 5px; flex-wrap: wrap; }
+
+  .side-actions { gap: 0; }
+  .guard-btn {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+  }
+  .guard-title { font-size: 12.5px; }
+  .guard-sub { font-size: 10.5px; }
+  .skill-tooltip { display: none; }
+
+  .cutin-stripe { padding: 12px 14px; gap: 12px; }
+  .cutin-stripe img { width: 54px; height: 54px; }
+  .cutin-agent { font-size: 11px; }
+  .cutin-skill { font-size: 20px; }
+
+  .dmg-popup.normal { font-size: 24px; }
+  .dmg-popup.super { font-size: 30px; }
+  .dmg-popup.crit { font-size: 34px; }
+
+  .modal-card { padding: 18px; max-height: 88dvh; overflow-y: auto; }
+  .modal-head .util-btn, .codex-footer .util-btn { flex: 0 0 auto; min-height: 36px; }
+  .codex-card { padding: 14px; max-height: 90dvh; overflow: hidden; }
+  .codex-summary-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+  .codex-sum-chip:last-child { grid-column: 1 / -1; }
+  .codex-tab { padding: 7px 5px; font-size: 11px; }
+  .codex-agent-grid { grid-template-columns: 1fr; gap: 8px; }
+  .codex-footer { flex-wrap: wrap; gap: 8px; padding-top: 8px; margin-top: 8px; }
+  .codex-footer-actions { width: 100%; justify-content: flex-end; }
+  .lobby-synergy-preview { padding: 4px 7px; gap: 4px; font-size: 10px; }
+  .syn-chip { padding: 2px 6px; font-size: 10px; }
+  .mode-status-bar { flex-wrap: wrap; justify-content: center; gap: 4px; padding: 3px 8px; font-size: 10.5px; }
+  .mode-syn-pill { font-size: 9.5px; padding: 1px 5px; }
+  .syn-banner-card { padding: 12px 14px; }
+  .syn-banner-title { font-size: 19px; }
+  .syn-banner-desc { font-size: 11.5px; }
+  .achievement-toast {
+    top: calc(10px + env(safe-area-inset-top));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(350px, calc(100vw - 20px));
+    padding: 10px 12px;
+    animation: achToastSlideMobile 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .result-banner { font-size: 30px; }
+}
+
+/* ==================== NARROW PORTRAIT (<= 420px: 390x844 & 360x780) ==================== */
+@media (max-width: 420px) {
+  #lobbyScreen {
+    padding: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+  }
+  .lobby-header {
+    column-gap: 4px;
+    row-gap: 5px;
+  }
+  .brand h1 {
+    font-size: 14.5px;
+    letter-spacing: 0.02em;
+  }
+  .lobby-top-actions {
+    gap: 3px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .lobby-top-actions .ghost-btn {
+    padding: 4px 5px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 375px) {
+  #lobbyScreen {
+    padding: calc(8px + env(safe-area-inset-top)) calc(6px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left));
+  }
+  .brand h1 { font-size: 13.5px; letter-spacing: 0.01em; }
+  .lobby-top-actions { gap: 2px; }
+  .lobby-top-actions .ghost-btn { padding: 4px 3.5px; font-size: 9.5px; letter-spacing: 0; }
+}
+
+/* ==================== MOBILE LANDSCAPE (short height <= 520px, e.g. 844x390) ==================== */
+@media (max-height: 520px) and (orientation: landscape) {
+  #lobbyScreen {
+    padding: 6px calc(10px + env(safe-area-inset-right)) 6px calc(10px + env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .lobby-header {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .brand-badge { display: none; }
+  .brand h1 { font-size: 15px; white-space: nowrap; }
+  .mode-switcher {
+    order: 0;
+    width: auto;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 3px;
+    padding: 3px;
+  }
+  .mode-btn { padding: 4px 7px; font-size: 10.5px; }
+  /* Phase 1 Fix: Keep compact short labels in landscape so header never crowds */
+  .mode-full { display: none; }
+  .mode-short { display: inline; }
+  .btn-full { display: none; }
+  .btn-short { display: inline; }
+  .lobby-top-actions { gap: 4px; flex-wrap: nowrap; }
+  .lobby-top-actions .ghost-btn { padding: 4px 5.5px; font-size: 10px; white-space: nowrap; }
+  .lobby-layout {
+    display: grid !important;
+    grid-template-columns: 224px minmax(0, 1fr) 244px !important;
+    gap: 7px;
+  }
+  .lobby-roster, .lobby-stage-hud, .lobby-detail {
+    order: 0 !important;
+    min-width: 0;
+    overflow: hidden;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    height: auto !important;
+    z-index: auto !important;
+    animation: none !important;
+  }
+  .lobby-roster {
+    display: flex !important;
+    flex-direction: column;
+    background: var(--scanline), var(--panel) !important;
+    border: 1px solid var(--border) !important;
+    clip-path: var(--chamfer-lg) !important;
+  }
+  .lobby-detail {
+    display: flex !important;
+    flex-direction: column;
+    background: var(--scanline), var(--panel) !important;
+    border: 1px solid var(--border) !important;
+    clip-path: var(--chamfer-lg) !important;
+  }
+  .lobby-detail #agentDetailBox { display: block !important; flex: 1; min-height: 0; overflow-y: auto; }
+  .lobby-detail .matchup-box { display: flex !important; }
+  .lobby-stage-hud {
+    flex: initial;
+    min-height: 0;
+    padding: 4px 0;
+    justify-content: space-between;
+  }
+  .preview-hint { display: inline-flex; font-size: 10px; padding: 3px 8px; }
+  .mobile-hero-bar,
+  .mobile-drawer-head,
+  .mobile-drawer-footer,
+  .mobile-drawer-3v3,
+  .mobile-lobby-tabs { display: none !important; }
+  .motion-tester { display: flex; width: auto; }
+  .lobby-roster, .lobby-detail { padding: 7px 8px; }
+  .type-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    margin-bottom: 5px;
+    gap: 4px;
+  }
+  .tf-btn { flex-shrink: 0; white-space: nowrap; padding: 3px 7px; font-size: 10px; }
+  .roster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow-y: auto;
+    overflow-x: hidden;
+    gap: 5px;
+  }
+  .roster-item {
+    flex-direction: row;
+    text-align: left;
+    padding: 4px 5px;
+    min-height: 42px;
+    gap: 5px;
+  }
+  .roster-thumb { width: 30px; height: 30px; }
+  .roster-name { font-size: 10.5px; }
+  .det-head { margin-bottom: 5px; }
+  .det-img { width: 36px; height: 36px; }
+  .det-title { font-size: 13.5px; }
+  .stat-bars { margin-bottom: 5px; gap: 3px; }
+  .stat-chip { padding: 3px 2px; }
+  .stat-chip .sv { font-size: 11.5px; }
+  .matchup-box { gap: 4px; margin-top: 6px; padding-top: 6px; }
+  .team-mini-slot { width: 25px; height: 25px; }
+  .team-mini-list { gap: 3px; }
+  .team-col { padding: 4px 5px; }
+  .match-slot { padding: 4px 5px; }
+  .match-slot img { width: 24px; height: 24px; }
+  .match-controls { gap: 4px; }
+  .match-controls .ghost-btn { padding: 4px 6px; font-size: 10px; white-space: nowrap; }
+  .diff-label { display: none; }
+  .diff-btn { padding: 3px 6px; font-size: 10px; }
+  .start-btn { padding: 7px 9px; font-size: 11.5px; letter-spacing: 0.02em; }
+
+  #battleScreen {
+    padding: 6px calc(10px + env(safe-area-inset-right)) 6px calc(10px + env(safe-area-inset-left));
+  }
+  .battle-top {
+    grid-template-columns: 224px 1fr 224px;
+    gap: 8px;
+  }
+  .player-hud { order: 1; }
+  .battle-center-top { order: 2; grid-column: auto; gap: 3px; }
+  .enemy-hud { order: 3; }
+  .fighter-hud { padding: 6px 8px; }
+  .hud-portrait { width: 30px; height: 30px; }
+  .hud-side { display: none; }
+  .hud-head { margin-bottom: 4px; }
+  .bar-track { height: 7px; }
+  .battle-utility { flex-wrap: nowrap; gap: 4px; width: 100%; justify-content: center; }
+  .desktop-only-util { display: none !important; }
+  .mobile-only-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .util-btn { min-height: 36px; padding: 5px 8px; font-size: 11px; white-space: nowrap; }
+  .caption-bar { font-size: 11.5px; padding: 4px 10px; }
+  .action-callout { padding: 5px 10px; }
+  .ac-top { font-size: 10px; }
+  .ac-skill { font-size: 13.5px; }
+  .ac-result { font-size: 10.5px; }
+  .last-action-strip { font-size: 10px; padding: 2px 8px; }
+
+  /* Phase 1 Fix: Right-anchored compact battle-log below enemy HUD in landscape */
+  .battle-log {
+    left: auto;
+    right: calc(8px + env(safe-area-inset-right));
+    top: 132px;
+    bottom: auto;
+    width: min(310px, 44vw);
+    max-height: 36dvh;
+    z-index: 28;
+  }
+
+  .command-dock {
+    grid-template-columns: 1fr 196px;
+    align-items: stretch;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .skill-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .skill-btn { padding: 6px 7px; min-height: 48px; }
+  .sb-name { font-size: 11px; }
+  .sb-cost { font-size: 9.5px; padding: 1px 4px; }
+  .sb-meta { font-size: 9.5px; margin-top: 2px; }
+  /* Phase 1 Fix: Cap mobile skill desc height in landscape (only when toggled via .show-skill-desc) */
+  .command-dock.show-skill-desc .sb-mobile-desc {
+    max-height: 32px;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .side-actions { height: 100%; }
+  .side-btn-row { height: 100%; align-items: stretch; }
+  .guard-btn, .switch-btn { height: 100%; padding: 6px 7px; flex-direction: column; justify-content: center; }
+  .guard-title { font-size: 11px; }
+  .guard-sub { font-size: 9.5px; }
+  .skill-tooltip { display: none; }
+
+  .lobby-synergy-preview { padding: 3px 6px; gap: 3px; font-size: 9.5px; max-height: 44px; overflow-y: auto; }
+  .syn-chip { padding: 1px 5px; font-size: 9.5px; }
+  .mode-syn-pill { font-size: 9.5px; padding: 1px 5px; }
+  .syn-banner-card { padding: 10px 14px; width: min(400px, 86vw); }
+  .syn-banner-title { font-size: 18px; }
+  .syn-banner-desc { font-size: 11px; }
+  .syn-banner-members { margin-top: 6px; }
+  .achievement-toast {
+    top: calc(8px + env(safe-area-inset-top));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(340px, calc(100vw - 20px));
+    padding: 8px 11px;
+    animation: achToastSlideMobile 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .modal-head .util-btn, .codex-footer .util-btn { flex: 0 0 auto; min-height: 32px; padding: 4px 10px; }
+  .codex-card { padding: 10px 14px; max-height: 92dvh; overflow: hidden; }
+  .codex-summary-bar { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-bottom: 6px; }
+  .codex-sum-chip:last-child { grid-column: auto; }
+  .codex-summary-bar > div,
+  .codex-sum-chip { padding: 4px 6px; font-size: 10px; }
+  .codex-summary-bar > div strong,
+  .codex-sum-chip strong { font-size: 12.5px; }
+  .codex-tabs { margin-bottom: 6px; gap: 4px; }
+  .codex-tab { padding: 5px 6px; font-size: 10.5px; }
+  .codex-agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .codex-footer { padding-top: 6px; margin-top: 6px; }
+}
+
+/* ==================== REDUCED MOTION ACCESSIBILITY ==================== */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .cyber-ripple, .cyber-ripple-diamond, .cyber-spark {
+    display: none !important;
+  }
+}

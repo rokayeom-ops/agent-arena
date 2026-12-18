@@ -272,24 +272,58 @@ export const UNIT_BUILDERS = {
     };
   },
 
-  // 02. Pickle — vivid green 4-leaf clover mascot + laptop + black retro rotary phone
+  // 02. Pickle — vivid green 4-leaf clover mascot + high-contrast neon visor face + angled leaf crest + laptop + retro rotary phone
   '02_pickle': () => {
     const body = new THREE.Group();
     const face = new THREE.Group();
     const props = new THREE.Group();
     const eyeMeshes = [];
 
-    const clover = new THREE.Mesh(makeCloverGeo(0.56, 0.25, 0.30), vinylMat(0x00c853, 0.24));
+    const clover = new THREE.Mesh(makeCloverGeo(0.56, 0.25, 0.34), vinylMat(0x00c853, 0.24));
     clover.position.y = 0.78;
+    clover.rotation.z = -0.05;
     body.add(clover);
 
-    // Iconic tall vertical oval black eyes
-    const eyeL = makeGlossyEye(0.085, 0.165, 0.055, 0x0d0f12);
-    eyeL.position.set(-0.18, 0.83, 0.27);
-    const eyeR = makeGlossyEye(0.085, 0.165, 0.055, 0x0d0f12);
-    eyeR.position.set(0.18, 0.83, 0.27);
+    // Slightly angled sculptural leaf crest + stem on top-right for unmistakable 3D depth on mobile front-view
+    const leafCrest = new THREE.Group();
+    leafCrest.position.set(0.14, 1.38, 0.06);
+    leafCrest.rotation.set(0.24, -0.32, -0.28);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.042, 0.22, 10), vinylMat(0x047857, 0.3));
+    leafCrest.add(stem);
+    const leafBlade = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), neonMat(0x34d399, 0.75));
+    leafBlade.scale.set(1.35, 0.42, 0.78);
+    leafBlade.position.set(0.11, 0.10, 0.03);
+    leafBlade.rotation.z = -0.35;
+    leafCrest.add(leafBlade);
+    body.add(leafCrest);
+
+    // High-contrast front-facing dark cyber visor plate + mint neon rim so Pickle's face pops clearly
+    const visorPlate = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.28, 12, 20), vinylMat(0x071a12, 0.14));
+    visorPlate.rotation.z = Math.PI / 2;
+    visorPlate.scale.set(1.0, 1.0, 0.36);
+    visorPlate.position.set(0, 0.82, 0.23);
+    face.add(visorPlate);
+
+    const visorRim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.020, 10, 32), neonMat(0x6ee7b7, 1.65));
+    visorRim.scale.set(1.24, 0.80, 1.0);
+    visorRim.position.set(0, 0.82, 0.285);
+    face.add(visorRim);
+
+    // Iconic tall vertical oval eyes with bright mint-white cyber contrast
+    const eyeL = makeGlossyEye(0.072, 0.135, 0.048, 0xa7f3d0);
+    eyeL.position.set(-0.145, 0.84, 0.295);
+    const eyeR = makeGlossyEye(0.072, 0.135, 0.048, 0xa7f3d0);
+    eyeR.position.set(0.145, 0.84, 0.295);
     face.add(eyeL, eyeR);
     eyeMeshes.push(eyeL, eyeR);
+
+    // Crisp glowing smile accent inside visor
+    const smileCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.07, 0.72, 0.305),
+      new THREE.Vector3(0, 0.69, 0.312),
+      new THREE.Vector3(0.07, 0.72, 0.305)
+    ]);
+    face.add(new THREE.Mesh(new THREE.TubeGeometry(smileCurve, 12, 0.012, 8, false), neonMat(0x34d399, 1.5)));
 
     // Laptop in front
     const laptop = makeLaptop(0x10b981, 'bean');
@@ -311,6 +345,8 @@ export const UNIT_BUILDERS = {
         // Jelly squash & stretch
         const s = Math.sin(t * 3.0) * 0.035;
         clover.scale.set(1 + s, 1 - s, 1);
+        leafCrest.rotation.z = -0.28 + Math.sin(t * 3.8) * 0.09;
+        visorRim.material.emissiveIntensity = mode === 'cast' || mode === 'attack' ? 2.8 : 1.55 + Math.sin(t * 3.2) * 0.25;
         phone.position.y = 0.46 + Math.sin(t * 2.8 + 1) * 0.045;
         const hs = phone.userData.handset;
         if (mode === 'cast' || mode === 'attack') {
@@ -497,8 +533,11 @@ export const UNIT_BUILDERS = {
     screen.position.set(0, 0.86, 0.043);
     body.add(screen);
 
-    // Rainbow glowing border around screen
-    const rbTex = getRainbowEdgeTexture();
+    // Rainbow glowing border around screen (per-instance clone so mirror matches never mutate shared offset.x!)
+    const cachedRainbowTex = getRainbowEdgeTexture();
+    const rbTex = cachedRainbowTex.clone();
+    rbTex.userData = { shared: false };
+    rbTex.needsUpdate = true;
     const edgeMat = new THREE.MeshStandardMaterial({
       map: rbTex,
       emissiveMap: rbTex,

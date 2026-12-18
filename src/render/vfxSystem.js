@@ -2,11 +2,40 @@ import * as THREE from '../../vendor/three.module.js';
 import { TYPES } from '../data/types.js';
 import { neonMat, glassMat, disposeObject3D } from './materials.js';
 
+// Shared reusable unit geometries (marked shared so disposeObject3D never destroys them)
+let sharedGeos = null;
+
+function markShared(geo) {
+  geo.userData = { ...(geo.userData || {}), shared: true };
+  return geo;
+}
+
+function getSharedGeos() {
+  if (sharedGeos) return sharedGeos;
+  sharedGeos = {
+    unitSphere: markShared(new THREE.SphereGeometry(1, 18, 14)),
+    unitOcta: markShared(new THREE.OctahedronGeometry(1, 0)),
+    unitOctaDetail: markShared(new THREE.OctahedronGeometry(1, 1)),
+    unitIco: markShared(new THREE.IcosahedronGeometry(1, 1)),
+    unitBox: markShared(new THREE.BoxGeometry(1, 1, 1)),
+    unitPlane: markShared(new THREE.PlaneGeometry(1, 1)),
+    unitRing: markShared(new THREE.RingGeometry(0.75, 1.0, 28)),
+    unitCyl: markShared(new THREE.CylinderGeometry(1, 1, 1, 14)),
+    unitCylOpen: markShared(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true)),
+    unitTaperOpen: markShared(new THREE.CylinderGeometry(1, 0.39, 1, 24, 1, true)),
+    torusThin: markShared(new THREE.TorusGeometry(1, 0.095, 10, 32)),
+    torusMed: markShared(new THREE.TorusGeometry(1, 0.14, 12, 36)),
+    slashArc: markShared(new THREE.TorusGeometry(1, 0.068, 8, 24, Math.PI * 0.78))
+  };
+  return sharedGeos;
+}
+
 export class VfxSystem {
   constructor(scene) {
     this.scene = scene;
     this.activeEffects = [];
     this.scheduledBursts = [];
+    this.geos = getSharedGeos();
   }
 
   clear() {
@@ -31,11 +60,12 @@ export class VfxSystem {
   _spawnBurst(pos, colorHex, count = 18, speed = 4.2, size = 0.09, duration = 0.55) {
     const g = new THREE.Group();
     const parts = [];
-    const geo = new THREE.OctahedronGeometry(size, 0);
+    const geo = this.geos.unitOcta;
     const mat = neonMat(colorHex, 2.2);
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(geo, mat);
       m.position.copy(pos);
+      m.scale.setScalar(size);
       const dir = new THREE.Vector3(
         (Math.random() - 0.5) * 2,
         Math.random() * 1.4 - 0.2,
@@ -50,8 +80,42 @@ export class VfxSystem {
         pt.vel.y -= 5.2 * dt;
         pt.mesh.rotation.x += 7 * dt;
         pt.mesh.rotation.y += 5 * dt;
-        pt.mesh.scale.setScalar(Math.max(0.01, 1 - p));
+        pt.mesh.scale.setScalar(Math.max(0.005, size * (1 - p)));
       }
+    });
+  }
+
+  _spawnSlashArc(pos, colorHex, glowHex, angleSpec, duration = 0.28) {
+    const g = new THREE.Group();
+    g.position.copy(pos);
+    g.rotation.set(angleSpec.rx, angleSpec.ry, angleSpec.rz);
+
+    const outerMat = neonMat(colorHex, 2.6);
+    outerMat.transparent = true;
+    outerMat.opacity = 0.96;
+    const outerArc = new THREE.Mesh(this.geos.slashArc, outerMat);
+    outerArc.scale.setScalar(0.85);
+
+    const innerMat = neonMat(glowHex, 2.9);
+    innerMat.transparent = true;
+    innerMat.opacity = 1.0;
+    const innerArc = new THREE.Mesh(this.geos.slashArc, innerMat);
+    innerArc.scale.set(0.85, 0.85, 0.55);
+    innerArc.rotation.z = 0.08;
+
+    g.add(outerArc, innerArc);
+    const sweepStart = -0.95;
+    const sweepEnd = 0.85;
+    this._addEffect(g, duration, (p) => {
+      const ease = 1 - Math.pow(1 - p, 2);
+      const sc = 0.7 + ease * 0.95;
+      outerArc.scale.setScalar(sc);
+      innerArc.scale.set(sc * 0.98, sc * 0.98, sc * 0.52);
+      outerArc.rotation.z = THREE.MathUtils.lerp(sweepStart, sweepEnd, ease);
+      innerArc.rotation.z = outerArc.rotation.z + 0.08;
+      const alpha = p < 0.2 ? p / 0.2 : Math.max(0, 1 - (p - 0.2) / 0.8);
+      outerMat.opacity = 0.96 * alpha;
+      innerMat.opacity = alpha;
     });
   }
 
@@ -77,7 +141,8 @@ export class VfxSystem {
       const mat = neonMat(i === 1 ? glowCol : coreCol, 2.5);
       mat.transparent = true;
       mat.opacity = 1.0;
-      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), mat);
+      const mesh = new THREE.Mesh(this.geos.unitOcta, mat);
+      mesh.scale.setScalar(0.17);
       g.add(mesh);
       nodes.push({ mesh, mat, baseAngle: (i * Math.PI * 2) / 3 });
     }
@@ -88,17 +153,17 @@ export class VfxSystem {
       const mat = neonMat(glowCol, 2.4);
       mat.transparent = true;
       mat.opacity = 0.92;
-      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 1, 8), mat);
+      const mesh = new THREE.Mesh(this.geos.unitCyl, mat);
       g.add(mesh);
       beams.push({ mesh, mat });
     }
 
-    // 3. 2 expanding floor resonance TorusGeometry rings (anchored at deck floor y ~ 0.05 in world space)
+    // 3. 2 expanding floor resonance torus rings (anchored at deck floor y ~ 0.05 in world space)
     const floorY = 0.05 - origin.y;
     const ringMat1 = neonMat(coreCol, 2.4);
     ringMat1.transparent = true;
     ringMat1.opacity = 0.95;
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.045, 10, 36), ringMat1);
+    const ring1 = new THREE.Mesh(this.geos.torusThin, ringMat1);
     ring1.rotation.x = Math.PI / 2;
     ring1.position.set(0, floorY, 0);
     g.add(ring1);
@@ -106,7 +171,7 @@ export class VfxSystem {
     const ringMat2 = neonMat(glowCol, 2.3);
     ringMat2.transparent = true;
     ringMat2.opacity = 0.9;
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.035, 10, 36), ringMat2);
+    const ring2 = new THREE.Mesh(this.geos.torusThin, ringMat2);
     ring2.rotation.x = Math.PI / 2;
     ring2.position.set(0, floorY + 0.015, 0);
     ring2.visible = false;
@@ -120,7 +185,7 @@ export class VfxSystem {
       side: THREE.DoubleSide,
       depthWrite: false
     });
-    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.36, 3.8, 24, 1, true), pillarMat);
+    const pillar = new THREE.Mesh(this.geos.unitTaperOpen, pillarMat);
     pillar.position.set(0, 1.9 - origin.y, 0);
     g.add(pillar);
 
@@ -128,7 +193,8 @@ export class VfxSystem {
     const apexMat = neonMat(glowCol, 2.8);
     apexMat.transparent = true;
     apexMat.opacity = 0;
-    const apexCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 1), apexMat);
+    const apexCore = new THREE.Mesh(this.geos.unitOctaDetail, apexMat);
+    apexCore.scale.setScalar(0.24);
     g.add(apexCore);
 
     const upVec = new THREE.Vector3(0, 1, 0);
@@ -151,7 +217,7 @@ export class VfxSystem {
         nodes[i].mesh.position.copy(pos);
         nodes[i].mesh.rotation.y = a * 1.5;
         nodes[i].mesh.rotation.x = p * Math.PI * 2.5;
-        const nodeScale = p < 0.78 ? 0.85 + Math.sin(p * Math.PI) * 0.35 : Math.max(0.01, 1 - (p - 0.78) / 0.22);
+        const nodeScale = 0.17 * (p < 0.78 ? 0.85 + Math.sin(p * Math.PI) * 0.35 : Math.max(0.01, 1 - (p - 0.78) / 0.22));
         nodes[i].mesh.scale.setScalar(nodeScale);
         nodes[i].mat.opacity = p < 0.82 ? 1.0 : Math.max(0, 1 - (p - 0.82) / 0.18);
       }
@@ -166,7 +232,7 @@ export class VfxSystem {
         if (len > 0.005 && p < 0.92) {
           beam.mesh.visible = true;
           beam.mesh.position.addVectors(a, b).multiplyScalar(0.5);
-          const thick = Math.max(0.2, 1 - p * 0.55);
+          const thick = 0.026 * Math.max(0.2, 1 - p * 0.55);
           beam.mesh.scale.set(thick, len, thick);
           beam.mesh.quaternion.setFromUnitVectors(upVec, tmpDir.divideScalar(len));
           beam.mat.opacity = 0.92 * (1 - Math.max(0, (p - 0.65) / 0.35));
@@ -176,26 +242,26 @@ export class VfxSystem {
       }
 
       // Expanding floor resonance rings
-      ring1.scale.setScalar(0.4 + p * 3.6);
+      ring1.scale.setScalar(0.45 * (0.4 + p * 3.6));
       ringMat1.opacity = 0.95 * (1 - p);
 
       if (p >= 0.14) {
         const lp2 = Math.min(1, (p - 0.14) / 0.86);
         ring2.visible = true;
-        ring2.scale.setScalar(0.35 + lp2 * 4.1);
+        ring2.scale.setScalar(0.36 * (0.35 + lp2 * 4.1));
         ringMat2.opacity = 0.9 * (1 - lp2);
       }
 
       // Vertical protocol surge pillar
-      const pillarXZ = 0.35 + Math.sin(p * Math.PI) * 0.95;
-      pillar.scale.set(pillarXZ, 0.6 + p * 0.55, pillarXZ);
+      const pillarXZ = 0.92 * (0.35 + Math.sin(p * Math.PI) * 0.95);
+      pillar.scale.set(pillarXZ, 3.8 * (0.6 + p * 0.55), pillarXZ);
       pillar.rotation.y = p * Math.PI * 1.5;
       pillarMat.opacity = 0.46 * Math.sin(p * Math.PI);
 
       // Apex convergence burst
       if (p >= 0.72) {
         const ap = (p - 0.72) / 0.28;
-        apexCore.scale.setScalar(0.4 + Math.sin(ap * Math.PI) * 2.2);
+        apexCore.scale.setScalar(0.24 * (0.4 + Math.sin(ap * Math.PI) * 2.2));
         apexCore.rotation.y = ap * Math.PI * 2;
         apexMat.opacity = Math.sin(ap * Math.PI) * 0.95;
         if (!bursted) {
@@ -216,8 +282,10 @@ export class VfxSystem {
 
     if (archetype === 'PROJECTILE') {
       const g = new THREE.Group();
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 14), neonMat(coreCol, 2.2));
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.03, 8, 24), neonMat(glowCol, 2.0));
+      const orb = new THREE.Mesh(this.geos.unitSphere, neonMat(coreCol, 2.2));
+      orb.scale.setScalar(0.22);
+      const halo = new THREE.Mesh(this.geos.torusThin, neonMat(glowCol, 2.0));
+      halo.scale.setScalar(1.45);
       orb.add(halo);
       orb.position.copy(startPos);
       g.add(orb);
@@ -239,27 +307,26 @@ export class VfxSystem {
     if (archetype === 'BEAM') {
       const g = new THREE.Group();
       const dir = new THREE.Vector3().subVectors(targetPos, startPos);
-      const len = dir.length();
+      const len = Math.max(0.01, dir.length());
       const mid = new THREE.Vector3().addVectors(startPos, targetPos).multiplyScalar(0.5);
 
-      const outer = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.22, 0.22, len, 18, 1, true),
-        neonMat(coreCol, 2.4)
-      );
-      const inner = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.10, 0.10, len, 12),
-        neonMat(0xffffff, 2.6)
-      );
-      outer.add(inner);
-      outer.position.copy(mid);
-      outer.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-      g.add(outer);
+      const beamPivot = new THREE.Group();
+      beamPivot.position.copy(mid);
+      beamPivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+
+      const outer = new THREE.Mesh(this.geos.unitCylOpen, neonMat(coreCol, 2.4));
+      outer.scale.set(0.22, len, 0.22);
+      const inner = new THREE.Mesh(this.geos.unitCyl, neonMat(0xffffff, 2.6));
+      inner.scale.set(0.10, len, 0.10);
+      beamPivot.add(outer, inner);
+      g.add(beamPivot);
 
       const dur = 0.52 * durScale;
       this._spawnBurst(targetPos, coreCol, 24, 5.2, 0.10, 0.55 * durScale);
       this._addEffect(g, dur, (p) => {
         const thickness = p < 0.2 ? p / 0.2 : Math.max(0.01, 1 - (p - 0.2) / 0.8);
-        outer.scale.set(thickness, 1, thickness);
+        outer.scale.set(0.22 * thickness, len, 0.22 * thickness);
+        inner.scale.set(0.10 * thickness, len, 0.10 * thickness);
       });
       return dur;
     }
@@ -267,10 +334,10 @@ export class VfxSystem {
     if (archetype === 'DASH_SLASH') {
       const g = new THREE.Group();
       const slashMat = neonMat(coreCol, 2.5);
-      const s1 = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.08), slashMat);
+      const s1 = new THREE.Mesh(this.geos.unitBox, slashMat);
       s1.position.copy(targetPos);
       s1.rotation.z = Math.PI / 4;
-      const s2 = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.08), neonMat(glowCol, 2.5));
+      const s2 = new THREE.Mesh(this.geos.unitBox, neonMat(glowCol, 2.5));
       s2.position.copy(targetPos);
       s2.rotation.z = -Math.PI / 4;
       g.add(s1, s2);
@@ -278,8 +345,9 @@ export class VfxSystem {
       this._spawnBurst(targetPos, coreCol, 20, 4.8, 0.09, 0.48 * durScale);
       this._addEffect(g, dur, (p) => {
         const sc = 0.4 + p * 1.4;
-        s1.scale.set(sc, Math.max(0.05, 1 - p), 1);
-        s2.scale.set(sc, Math.max(0.05, 1 - p), 1);
+        const thin = Math.max(0.05, 1 - p);
+        s1.scale.set(1.8 * sc, 0.12 * thin, 0.08);
+        s2.scale.set(1.8 * sc, 0.12 * thin, 0.08);
       });
       return dur;
     }
@@ -287,12 +355,19 @@ export class VfxSystem {
     if (archetype === 'MULTI_STRIKE') {
       const dur = 0.62 * durScale;
       const basePos = targetPos.clone();
+      const slashAngles = [
+        { rx: 0.28, ry: 0.45, rz: 0.55 },
+        { rx: -0.35, ry: -0.50, rz: -0.75 },
+        { rx: 1.15, ry: 0.15, rz: 0.12 }
+      ];
       for (let i = 0; i < 3; i++) {
         this.scheduledBursts.push({
           delay: i * 0.13 * durScale,
           pos: basePos,
           color: i % 2 === 0 ? coreCol : glowCol,
-          dur: 0.35 * durScale
+          glow: i % 2 === 0 ? glowCol : coreCol,
+          dur: 0.35 * durScale,
+          slashAngle: slashAngles[i]
         });
       }
       return dur;
@@ -302,7 +377,7 @@ export class VfxSystem {
       const g = new THREE.Group();
       const rings = [];
       for (let i = 0; i < 3; i++) {
-        const r = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.045, 10, 32), neonMat(i === 1 ? glowCol : coreCol, 2.3));
+        const r = new THREE.Mesh(this.geos.torusMed, neonMat(i === 1 ? glowCol : coreCol, 2.3));
         r.position.copy(startPos);
         r.lookAt(targetPos);
         g.add(r);
@@ -314,7 +389,7 @@ export class VfxSystem {
         rings.forEach((r, i) => {
           const lp = Math.max(0, Math.min(1, p * 1.3 - i * 0.16));
           r.position.lerpVectors(startPos, targetPos, lp);
-          r.scale.setScalar(0.6 + lp * 2.8);
+          r.scale.setScalar(0.35 * (0.6 + lp * 2.8));
         });
       });
       return dur;
@@ -324,21 +399,23 @@ export class VfxSystem {
       const g = new THREE.Group();
       const drones = [];
       for (let i = 0; i < 6; i++) {
-        const d = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), neonMat(i % 2 === 0 ? coreCol : glowCol, 2.3));
+        const d = new THREE.Mesh(this.geos.unitOcta, neonMat(i % 2 === 0 ? coreCol : glowCol, 2.3));
+        d.scale.setScalar(0.14);
         g.add(d);
         drones.push({ mesh: d, angle: (i * Math.PI * 2) / 6 });
       }
       const dur = 0.64 * durScale;
       let hit = false;
+      const tmpBase = new THREE.Vector3();
       this._addEffect(g, dur, (p) => {
+        tmpBase.lerpVectors(startPos, targetPos, Math.min(1, p * 1.15));
         drones.forEach(dr => {
           const a = dr.angle + p * Math.PI * 3;
           const radius = (1 - p) * 1.45;
-          const base = new THREE.Vector3().lerpVectors(startPos, targetPos, Math.min(1, p * 1.15));
           dr.mesh.position.set(
-            base.x + Math.cos(a) * radius,
-            base.y + Math.sin(p * Math.PI) * 1.1 + Math.sin(a * 2) * 0.25,
-            base.z + Math.sin(a) * radius
+            tmpBase.x + Math.cos(a) * radius,
+            tmpBase.y + Math.sin(p * Math.PI) * 1.1 + Math.sin(a * 2) * 0.25,
+            tmpBase.z + Math.sin(a) * radius
           );
           dr.mesh.rotation.y += 0.25;
         });
@@ -352,18 +429,19 @@ export class VfxSystem {
 
     if (archetype === 'SHIELD_DOME') {
       const g = new THREE.Group();
-      const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 1), glassMat(0x38bdf8, 0.35));
+      const dome = new THREE.Mesh(this.geos.unitIco, glassMat(0x38bdf8, 0.35));
       dome.position.copy(startPos);
       const wire = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(1.17, 1),
+        this.geos.unitIco,
         new THREE.MeshBasicMaterial({ color: 0x7dd3fc, wireframe: true, transparent: true, opacity: 0.75 })
       );
+      wire.scale.setScalar(1.018);
       dome.add(wire);
       g.add(dome);
       const dur = 0.55 * durScale;
       this._addEffect(g, dur, (p) => {
-        const sc = p < 0.35 ? p / 0.35 : 1 + (p - 0.35) * 0.25;
-        dome.scale.setScalar(sc);
+        const sc = 1.15 * (p < 0.35 ? p / 0.35 : 1 + (p - 0.35) * 0.25);
+        dome.scale.setScalar(Math.max(0.01, sc));
         dome.rotation.y += 0.08;
         dome.material.opacity = 0.38 * (1 - p);
       });
@@ -373,19 +451,20 @@ export class VfxSystem {
     if (archetype === 'BUFF_AURA') {
       const g = new THREE.Group();
       const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.85, 0.85, 2.4, 24, 1, true),
+        this.geos.unitCylOpen,
         new THREE.MeshBasicMaterial({ color: coreCol, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
       );
+      pillar.scale.set(0.85, 2.4, 0.85);
       pillar.position.set(startPos.x, 1.2, startPos.z);
       g.add(pillar);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.04, 8, 32), neonMat(glowCol, 2.2));
+      const ring = new THREE.Mesh(this.geos.torusThin, neonMat(glowCol, 2.2));
       ring.rotation.x = Math.PI / 2;
       ring.position.set(startPos.x, 0.1, startPos.z);
       g.add(ring);
       const dur = 0.58 * durScale;
       this._addEffect(g, dur, (p) => {
         ring.position.y = 0.1 + p * 2.1;
-        ring.scale.setScalar(1 - p * 0.25);
+        ring.scale.setScalar(0.88 * (1 - p * 0.25));
         pillar.material.opacity = 0.36 * Math.sin(p * Math.PI);
       });
       return dur;
@@ -396,33 +475,50 @@ export class VfxSystem {
       const cubes = [];
       const cols = [0xef4444, 0x22d3ee, 0xc084fc];
       for (let i = 0; i < 12; i++) {
-        const c = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.28), neonMat(cols[i % 3], 2.2));
+        const c = new THREE.Mesh(this.geos.unitBox, neonMat(cols[i % 3], 2.2));
+        c.scale.set(0.28, 0.08, 0.28);
         g.add(c);
         cubes.push(c);
       }
       const dur = 0.52 * durScale;
-      this._addEffect(g, dur, (p) => {
-        cubes.forEach((c, i) => {
-          c.position.set(
-            targetPos.x + (Math.random() - 0.5) * 1.4,
-            targetPos.y + (Math.random() - 0.5) * 1.4,
-            targetPos.z + (Math.random() - 0.5) * 1.4
-          );
-          c.scale.setScalar(1 - p * 0.6);
-        });
+      let elapsedGlitch = 0;
+      let lastStep = -1;
+      this._addEffect(g, dur, (p, dt) => {
+        elapsedGlitch += dt;
+        // 15Hz stepped quantize jitter for crisp digital glitch snaps
+        const step = Math.floor(elapsedGlitch * 15);
+        if (step !== lastStep) {
+          lastStep = step;
+          cubes.forEach((c, i) => {
+            const hash = Math.sin((step + 1) * 12.9898 + i * 78.233) * 43758.5453;
+            const r1 = (hash - Math.floor(hash)) - 0.5;
+            const hash2 = Math.sin((step + 1) * 39.346 + i * 11.135) * 24634.6345;
+            const r2 = (hash2 - Math.floor(hash2)) - 0.5;
+            const hash3 = Math.sin((step + 1) * 93.989 + i * 67.345) * 19531.1234;
+            const r3 = (hash3 - Math.floor(hash3)) - 0.5;
+            c.position.set(
+              targetPos.x + r1 * 1.45,
+              targetPos.y + r2 * 1.4,
+              targetPos.z + r3 * 1.35
+            );
+            const decay = 1 - p * 0.6;
+            const stretchX = (step + i) % 3 === 0 ? 1.9 : 1.0;
+            c.scale.set(0.28 * decay * stretchX, 0.08 * decay, 0.28 * decay);
+          });
+        }
       });
       return dur;
     }
 
     // ULTIMATE_CINEMATIC
     const g = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.35, 22, 18), neonMat(0xffffff, 2.8));
+    const core = new THREE.Mesh(this.geos.unitSphere, neonMat(0xffffff, 2.8));
     core.position.copy(targetPos);
-    const wave = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.08, 12, 36), neonMat(coreCol, 2.6));
+    const wave = new THREE.Mesh(this.geos.torusMed, neonMat(coreCol, 2.6));
     wave.rotation.x = Math.PI / 2;
     wave.position.copy(targetPos);
     const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.15, 0.45, 5.5, 24, 1, true),
+      this.geos.unitTaperOpen,
       new THREE.MeshBasicMaterial({ color: coreCol, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
     );
     pillar.position.set(targetPos.x, 2.6, targetPos.z);
@@ -431,9 +527,10 @@ export class VfxSystem {
     this._spawnBurst(targetPos, coreCol, 32, 6.5, 0.13, 0.75 * durScale);
     this._spawnBurst(targetPos, glowCol, 20, 4.8, 0.10, 0.65 * durScale);
     this._addEffect(g, dur, (p) => {
-      core.scale.setScalar(0.5 + Math.sin(p * Math.PI) * 3.4);
-      wave.scale.setScalar(0.5 + p * 4.5);
-      pillar.scale.set(1 - p * 0.4, 1, 1 - p * 0.4);
+      core.scale.setScalar(0.35 * (0.5 + Math.sin(p * Math.PI) * 3.4));
+      wave.scale.setScalar(0.5 * (0.5 + p * 4.5));
+      const pXZ = 1.15 * (1 - p * 0.4);
+      pillar.scale.set(pXZ, 5.5, pXZ);
       pillar.material.opacity = 0.55 * (1 - p);
     });
     return dur;
@@ -449,7 +546,11 @@ export class VfxSystem {
           (Math.random() - 0.5) * 0.5,
           (Math.random() - 0.5) * 0.4
         );
-        this._spawnBurst(sb.pos.clone().add(offset), sb.color, 12, 4.4, 0.08, sb.dur);
+        const hitPos = sb.pos.clone().add(offset);
+        this._spawnBurst(hitPos, sb.color, 12, 4.4, 0.08, sb.dur);
+        if (sb.slashAngle) {
+          this._spawnSlashArc(hitPos, sb.color, sb.glow || 0xffffff, sb.slashAngle, sb.dur * 0.85);
+        }
         this.scheduledBursts.splice(i, 1);
       }
     }

@@ -1,7 +1,10 @@
 import { getTypeMultiplier, STATUSES } from '../data/types.js';
 import { AGENT_MAP } from '../data/agents.js';
 import { josa } from '../data/korean.js';
-import { evaluateTeamSynergies, aggregateSynergyBonuses } from '../data/synergies.js';
+import { SYNERGY_MAP, evaluateTeamSynergies, aggregateSynergyBonuses } from '../data/synergies.js';
+import { PASSIVE_HOOKS, getPassiveHook } from './passiveHooks.js';
+
+export { PASSIVE_HOOKS };
 
 export const GUARD_ACTION = {
   id: '__guard__',
@@ -19,10 +22,54 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
+export function createMulberry32(seed) {
+  let a = (seed >>> 0) || 1;
+  return function mulberry32() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function nextStateRandom(state) {
+  if (state._customRng && typeof state._customRngFn === 'function') {
+    return state._customRngFn();
+  }
+  const next = ((state.rngState >>> 0) + 0x6D2B79F5) >>> 0;
+  state.rngState = next;
+  let t = Math.imul(next ^ (next >>> 15), 1 | next);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function attachStateRng(state, opts = {}) {
+  const customRng = typeof opts === 'function' ? opts : opts.rng;
+  if (typeof customRng === 'function') {
+    state._customRng = true;
+    state._customRngFn = customRng;
+    state.rng = customRng;
+  } else {
+    const seed = (opts.seed != null ? (opts.seed >>> 0) : (state.seed != null ? (state.seed >>> 0) : (Date.now() >>> 0))) || 1;
+    state.seed = seed;
+    state.rngState = state.rngState != null ? (state.rngState >>> 0) : seed;
+    state._customRng = false;
+    state._customRngFn = null;
+    state.rng = () => nextStateRandom(state);
+  }
+  return state;
+}
+
+export function getMaxHpForAgent(agent) {
+  const tpl = typeof agent === 'string' ? AGENT_MAP[agent] : agent;
+  if (!tpl) throw new Error(`Unknown agent: ${agent}`);
+  return Math.round(tpl.stats.hp * 1.8);
+}
+
 export function createFighter(agentId, side) {
   const tpl = AGENT_MAP[agentId];
   if (!tpl) throw new Error(`Unknown agent: ${agentId}`);
-  const maxHp = Math.round(tpl.stats.hp * 1.8);
+  const maxHp = getMaxHpForAgent(tpl);
   return {
     side,
     id: tpl.id,
@@ -81,25 +128,28 @@ export function createFighter(agentId, side) {
 }
 
 export function createBattleState(playerAgentId, enemyAgentId, opts = {}) {
-  const rng = typeof opts === 'function' ? opts : (opts.rng || Math.random);
+  const normOpts = typeof opts === 'function' ? { rng: opts } : (opts || {});
   const p = createFighter(playerAgentId, 'player');
   const e = createFighter(enemyAgentId, 'enemy');
-  return {
+  const state = {
     turn: 1,
     winner: null,
-    rng,
+    seed: normOpts.seed != null ? ((normOpts.seed >>> 0) || 1) : ((Date.now() >>> 0) || 1),
+    rngState: null,
     isTeam3v3: false,
-    isAlternating2P: !!opts.isAlternating2P,
+    isAlternating2P: !!normOpts.isAlternating2P,
     teams: { player: [p], enemy: [e] },
     activeIdx: { player: 0, enemy: 0 },
     fighters: { player: p, enemy: e },
     sidePendingHits: { player: [], enemy: [] },
-    synergies: { player: [], enemy: [] }
+    synergies: { player: [], enemy: [] },
+    synergiesApplied: false
   };
+  return attachStateRng(state, normOpts);
 }
 
 export function createTeamBattleState(playerIds, enemyIds, opts = {}) {
-  const rng = opts.rng || Math.random;
+  const normOpts = typeof opts === 'function' ? { rng: opts } : (opts || {});
   const pTeam = playerIds.map(id => createFighter(id, 'player'));
   const eTeam = enemyIds.map(id => createFighter(id, 'enemy'));
   const pSyns = evaluateTeamSynergies(playerIds);
@@ -108,10 +158,11 @@ export function createTeamBattleState(playerIds, enemyIds, opts = {}) {
   const eBonus = aggregateSynergyBonuses(eSyns);
   for (const f of pTeam) f.synergyBonuses = { ...pBonus };
   for (const f of eTeam) f.synergyBonuses = { ...eBonus };
-  return {
+  const state = {
     turn: 1,
     winner: null,
-    rng,
+    seed: normOpts.seed != null ? ((normOpts.seed >>> 0) || 1) : ((Date.now() >>> 0) || 1),
+    rngState: null,
     isTeam3v3: true,
     isAlternating2P: false,
     teams: { player: pTeam, enemy: eTeam },
@@ -121,6 +172,177 @@ export function createTeamBattleState(playerIds, enemyIds, opts = {}) {
     synergies: { player: pSyns, enemy: eSyns },
     synergiesApplied: false
   };
+  return attachStateRng(state, normOpts);
+}
+
+function cloneFighter(f) {
+  return {
+    side: f.side,
+    id: f.id,
+    agent: f.agent,
+    hp: f.hp,
+    maxHp: f.maxHp,
+    tk: f.tk,
+    maxTk: f.maxTk,
+    baseAtk: f.baseAtk,
+    baseDef: f.baseDef,
+    baseSpd: f.baseSpd,
+    modTimers: f.modTimers.map(m => ({ stat: m.stat, val: m.val, turns: m.turns, justApplied: !!m.justApplied })),
+    debuff: f.debuff ? { id: f.debuff.id, turns: f.debuff.turns, justApplied: !!f.debuff.justApplied } : null,
+    approval: f.approval,
+    guarding: f.guarding,
+    usedGuardLastTurn: f.usedGuardLastTurn,
+    nextBoost: f.nextBoost,
+    nextFree: f.nextFree,
+    critBuff: { val: f.critBuff.val, turns: f.critBuff.turns, justApplied: !!f.critBuff.justApplied },
+    regen: { pct: f.regen.pct, turns: f.regen.turns },
+    pendingHits: f.pendingHits ? f.pendingHits.map(p => ({ ...p })) : [],
+    lastAttackSkill: f.lastAttackSkill,
+    lastHitType: f.lastHitType,
+    attackCount: f.attackCount,
+    devinAtkBonus: f.devinAtkBonus,
+    tourneyAtkBonus: f.tourneyAtkBonus,
+    tourneyWeakShield: f.tourneyWeakShield,
+    enteredOnce: f.enteredOnce,
+    faintEmitted: f.faintEmitted,
+    flags: { ...f.flags },
+    synergyBonuses: { ...f.synergyBonuses },
+    telemetry: { ...f.telemetry }
+  };
+}
+
+export function cloneBattleState(state, opts = {}) {
+  const pTeam = state.teams.player.map(cloneFighter);
+  const eTeam = state.teams.enemy.map(cloneFighter);
+  const pIdx = state.activeIdx.player;
+  const eIdx = state.activeIdx.enemy;
+  const cloned = {
+    turn: state.turn,
+    winner: state.winner,
+    seed: state.seed,
+    rngState: state.rngState,
+    isTeam3v3: state.isTeam3v3,
+    isAlternating2P: state.isAlternating2P,
+    teams: { player: pTeam, enemy: eTeam },
+    activeIdx: { player: pIdx, enemy: eIdx },
+    fighters: { player: pTeam[pIdx], enemy: eTeam[eIdx] },
+    sidePendingHits: {
+      player: (state.sidePendingHits?.player || []).map(h => ({ ...h })),
+      enemy: (state.sidePendingHits?.enemy || []).map(h => ({ ...h }))
+    },
+    synergies: {
+      player: (state.synergies?.player || []).map(s => ({ ...s, matchedIds: [...(s.matchedIds || [])] })),
+      enemy: (state.synergies?.enemy || []).map(s => ({ ...s, matchedIds: [...(s.matchedIds || [])] }))
+    },
+    synergiesApplied: !!state.synergiesApplied
+  };
+
+  if (typeof opts.rng === 'function') {
+    return attachStateRng(cloned, { rng: opts.rng });
+  }
+  if (opts.seed != null) {
+    cloned.seed = (opts.seed >>> 0) || 1;
+    cloned.rngState = cloned.seed;
+    return attachStateRng(cloned, { seed: cloned.seed });
+  }
+  if (state._customRng && typeof state._customRngFn === 'function') {
+    return attachStateRng(cloned, { rng: state._customRngFn });
+  }
+  return attachStateRng(cloned, {});
+}
+
+function serializeFighter(f) {
+  const { agent, ...rest } = f;
+  return {
+    ...rest,
+    modTimers: f.modTimers.map(m => ({ ...m })),
+    debuff: f.debuff ? { ...f.debuff } : null,
+    critBuff: { ...f.critBuff },
+    regen: { ...f.regen },
+    pendingHits: (f.pendingHits || []).map(p => ({ ...p })),
+    lastAttackSkill: f.lastAttackSkill ? { ...f.lastAttackSkill } : null,
+    flags: { ...f.flags },
+    synergyBonuses: { ...f.synergyBonuses },
+    telemetry: { ...f.telemetry }
+  };
+}
+
+export function serializeBattleState(state) {
+  const payload = {
+    version: 1,
+    turn: state.turn,
+    winner: state.winner,
+    seed: state.seed ?? 1,
+    rngState: state.rngState ?? (state.seed ?? 1),
+    isTeam3v3: !!state.isTeam3v3,
+    isAlternating2P: !!state.isAlternating2P,
+    activeIdx: { ...state.activeIdx },
+    teams: {
+      player: state.teams.player.map(serializeFighter),
+      enemy: state.teams.enemy.map(serializeFighter)
+    },
+    sidePendingHits: {
+      player: (state.sidePendingHits?.player || []).map(h => ({ ...h })),
+      enemy: (state.sidePendingHits?.enemy || []).map(h => ({ ...h }))
+    },
+    synergies: {
+      player: (state.synergies?.player || []).map(s => ({ id: s.id, matchedIds: [...(s.matchedIds || [])], count: s.count })),
+      enemy: (state.synergies?.enemy || []).map(s => ({ id: s.id, matchedIds: [...(s.matchedIds || [])], count: s.count }))
+    },
+    synergiesApplied: !!state.synergiesApplied
+  };
+  return JSON.stringify(payload);
+}
+
+export function deserializeBattleState(json, opts = {}) {
+  const raw = typeof json === 'string' ? JSON.parse(json) : json;
+  const rehydrateFighter = (f) => {
+    const tpl = AGENT_MAP[f.id];
+    if (!tpl) throw new Error(`Unknown agent in serialized state: ${f.id}`);
+    return {
+      ...f,
+      agent: tpl,
+      modTimers: (f.modTimers || []).map(m => ({ ...m })),
+      debuff: f.debuff ? { ...f.debuff } : null,
+      critBuff: f.critBuff ? { ...f.critBuff } : { val: 0, turns: 0 },
+      regen: f.regen ? { ...f.regen } : { pct: 0, turns: 0 },
+      pendingHits: (f.pendingHits || []).map(p => ({ ...p })),
+      lastAttackSkill: f.lastAttackSkill ? { ...f.lastAttackSkill } : null,
+      flags: { ...f.flags },
+      synergyBonuses: { ...f.synergyBonuses },
+      telemetry: { ...f.telemetry }
+    };
+  };
+  const rehydrateSyn = (s) => {
+    const tpl = SYNERGY_MAP[s.id];
+    return tpl ? { ...tpl, matchedIds: [...(s.matchedIds || [])], count: s.count } : { ...s };
+  };
+  const pTeam = raw.teams.player.map(rehydrateFighter);
+  const eTeam = raw.teams.enemy.map(rehydrateFighter);
+  const pIdx = raw.activeIdx?.player || 0;
+  const eIdx = raw.activeIdx?.enemy || 0;
+
+  const state = {
+    turn: raw.turn ?? 1,
+    winner: raw.winner ?? null,
+    seed: (raw.seed >>> 0) || 1,
+    rngState: (raw.rngState >>> 0) || ((raw.seed >>> 0) || 1),
+    isTeam3v3: !!raw.isTeam3v3,
+    isAlternating2P: !!raw.isAlternating2P,
+    teams: { player: pTeam, enemy: eTeam },
+    activeIdx: { player: pIdx, enemy: eIdx },
+    fighters: { player: pTeam[pIdx], enemy: eTeam[eIdx] },
+    sidePendingHits: {
+      player: (raw.sidePendingHits?.player || []).map(h => ({ ...h })),
+      enemy: (raw.sidePendingHits?.enemy || []).map(h => ({ ...h }))
+    },
+    synergies: {
+      player: (raw.synergies?.player || []).map(rehydrateSyn),
+      enemy: (raw.synergies?.enemy || []).map(rehydrateSyn)
+    },
+    synergiesApplied: !!raw.synergiesApplied
+  };
+  return attachStateRng(state, opts);
 }
 
 export function getAliveBench(state, side) {
@@ -149,13 +371,11 @@ export function switchFighter(state, side, newIdx) {
   outgoing.guarding = false;
   outgoing.usedGuardLastTurn = false;
 
-  // GitHub Copilot 3vs3 tag-out gift passive (capped at 2 uses per battle)!
+  // Dispatch onSwitchOut passive hook (e.g. GitHub Copilot 3vs3 tag-out gift)
   let giftNote = '';
-  if (outgoing.hp > 0 && outgoing.agent.passive.id === 'gh_actions_async' && (outgoing.flags.ghTagGiftCount || 0) < 2) {
-    outgoing.flags.ghTagGiftCount = (outgoing.flags.ghTagGiftCount || 0) + 1;
-    incoming.tk = Math.min(incoming.maxTk, incoming.tk + 20);
-    incoming.approval = true;
-    giftNote = ` (⚙️ GitHub Actions로 +20 TK & 🛡️ 승인 대기 전달! ${outgoing.flags.ghTagGiftCount}/2)`;
+  const outHook = getPassiveHook(outgoing);
+  if (outHook?.onSwitchOut) {
+    giftNote = outHook.onSwitchOut({ state, outgoing, incoming, side, events }) || '';
   }
 
   state.activeIdx[side] = newIdx;
@@ -169,25 +389,12 @@ export function switchFighter(state, side, newIdx) {
     message: `🔄 ${josa(outgoing.agent.name, '이/가')} 물러나고 ${josa(incoming.agent.name, '이/가')} 출전했다!${giftNote}`
   });
 
-  // First-time entry passive (Kakao Seontok)
-  if (!incoming.enteredOnce && incoming.agent.passive.id === 'national_seontok' && opp.hp > 0) {
-    incoming.enteredOnce = true;
-    const dmg = Math.max(4, Math.round(opp.hp * 0.08));
-    opp.hp = Math.max(1, opp.hp - dmg);
-    incoming.telemetry.totalDamageDealt += dmg;
-    events.push({
-      type: 'PASSIVE_TRIGGER',
-      side,
-      target: oppSide,
-      name: incoming.agent.passive.name,
-      message: `${incoming.agent.name}의 [${incoming.agent.passive.name}] 발동! ${opp.agent.name}에게 선제 알림 피해 -${dmg}!`,
-      damage: dmg,
-      vfx: 'SHOCKWAVE',
-      vfxType: incoming.agent.type
-    });
-  } else {
-    incoming.enteredOnce = true;
+  // Dispatch onSwitchIn passive hook (e.g. Kakao Seontok first-time entry)
+  const inHook = getPassiveHook(incoming);
+  if (inHook?.onSwitchIn) {
+    inHook.onSwitchIn({ state, incoming, opponent: opp, side, events });
   }
+  incoming.enteredOnce = true;
 
   return events;
 }
@@ -197,8 +404,10 @@ export function getEffectiveSkillCost(fighter, skill) {
   if (fighter.nextFree && skill.kind === 'attack') return 0;
   let cost = skill.cost || 0;
   if (cost > 0) {
-    if (fighter.agent.passive.id === 'native_api') cost = Math.max(0, cost - 5);
-    if (fighter.agent.passive.id === 'moa_fusion') cost += 5;
+    const hook = getPassiveHook(fighter);
+    if (hook?.onSkillCost) {
+      cost = hook.onSkillCost({ fighter, skill, cost });
+    }
     if (cost > 0 && fighter.synergyBonuses?.tkCostReduce > 0) {
       cost = Math.max(0, cost - fighter.synergyBonuses.tkCostReduce);
     }
@@ -213,21 +422,24 @@ export function canUseAction(fighter, action) {
     if (fighter.usedGuardLastTurn) return { ok: false, reason: '연속 방어 불가' };
     return { ok: true };
   }
-  const cost = getEffectiveSkillCost(fighter, action);
-  if (fighter.debuff?.id === 'BLOCKED' && cost >= 30) {
+  const baseCost = action.cost || 0;
+  if (fighter.debuff?.id === 'BLOCKED' && baseCost >= 30) {
     return { ok: false, reason: '🔒 접근 차단 (30 TK↑ 봉인)' };
   }
+  const cost = getEffectiveSkillCost(fighter, action);
   if (fighter.tk < cost) {
     return { ok: false, reason: `토큰 부족 (${cost} TK 필요)` };
   }
   return { ok: true };
 }
 
-export function getStat(fighter, stat) {
+export function getStat(fighter, stat, opts = {}) {
   const base = stat === 'atk' ? fighter.baseAtk : stat === 'def' ? fighter.baseDef : fighter.baseSpd;
   let pct = 0;
   for (const m of fighter.modTimers) {
-    if (m.stat === stat) pct += m.val;
+    if (m.stat !== stat) continue;
+    if (opts.ignorePosMods && m.val > 0) continue;
+    pct += m.val;
   }
   if (stat === 'atk') pct += fighter.devinAtkBonus + (fighter.tourneyAtkBonus || 0) + (fighter.synergyBonuses?.atkPct || 0);
   if (stat === 'def') pct += (fighter.synergyBonuses?.defPct || 0);
@@ -235,6 +447,205 @@ export function getStat(fighter, stat) {
   if (stat === 'spd' && fighter.debuff?.id === 'RATE_LIMIT') pct -= 35;
   pct = clamp(pct, -50, 80);
   return Math.max(10, Math.round(base * (1 + pct / 100)));
+}
+
+function resolveHitChance(state, actor, target, skill) {
+  const actorHook = getPassiveHook(actor);
+  const targetHook = getPassiveHook(target);
+  const atkAcc = actorHook?.onAccuracyCheck?.({ state, actor, target, skill, role: 'attacker' });
+  const sureHit = Boolean(atkAcc?.sureHit);
+  if (sureHit) return { sureHit: true, hitChance: 1.0 };
+
+  let hitChance = 1.0;
+  if (actor.debuff?.id === 'HALLUCINATION') hitChance -= 0.25;
+  const defAcc = targetHook?.onAccuracyCheck?.({ state, actor, target, skill, role: 'defender' });
+  if (defAcc?.hitChanceDelta) hitChance += defAcc.hitChanceDelta;
+  return { sureHit: false, hitChance: clamp(hitChance, 0.1, 1.0) };
+}
+
+function computeAttackParams(state, actor, target, action, actedFirst, { previewMode = false } = {}) {
+  const fx = action.effects || {};
+  const hits = action.hits || 1;
+  let typeMult = getTypeMultiplier(action.type, target.agent.type, state.isTeam3v3);
+  if (target.tourneyWeakShield && typeMult > 1.0) typeMult = 1.0;
+  const stab = action.type === actor.agent.type ? 1.15 : 1.0;
+
+  let basePower = action.power || 40;
+  if (fx.turnScalePower) {
+    basePower += Math.min(fx.turnScaleMax || 30, (state.turn - 1) * fx.turnScalePower);
+  }
+  if (fx.bonusIfDebuffed && target.debuff) basePower *= fx.bonusIfDebuffed;
+  if (fx.bonusIfHighHp && target.hp / target.maxHp >= 0.5) basePower *= fx.bonusIfHighHp;
+
+  const actorHasBuff = actor.modTimers.some(m => m.val > 0) || actor.critBuff.turns > 0 || actor.approval || actor.regen.turns > 0;
+  const targetDispelled = previewMode && Boolean(fx.dispelEnemy);
+  const targetHasBuff = targetDispelled
+    ? false
+    : (target.modTimers.some(m => m.val > 0) || target.critBuff.turns > 0 || target.approval);
+  const effectiveTargetApproval = targetDispelled ? false : target.approval;
+
+  if (fx.bonusIfSelfBuffed && actorHasBuff) basePower *= fx.bonusIfSelfBuffed;
+  if (fx.executeThreshold && target.hp / target.maxHp <= fx.executeThreshold) basePower *= fx.executeBonus;
+  if (fx.fasterBonus && getStat(actor, 'spd') > getStat(target, 'spd')) basePower *= fx.fasterBonus;
+
+  let brokeShieldByBreaker = false;
+  if (fx.shieldBreaker && effectiveTargetApproval) {
+    basePower *= fx.shieldBreaker;
+    brokeShieldByBreaker = true;
+  }
+
+  let atkStat = fx.useDefAsAtk ? getStat(actor, 'def') : getStat(actor, 'atk');
+  const rawTargetDef = targetDispelled
+    ? getStat(target, 'def', { ignorePosMods: true })
+    : getStat(target, 'def');
+  let defStat = fx.ignoreDefBuff ? Math.min(target.baseDef, rawTargetDef) : rawTargetDef;
+  let critChance = 0.08 + (fx.bonusCrit || 0) + (actor.critBuff.turns > 0 ? actor.critBuff.val : 0) + (actor.synergyBonuses?.critBonus || 0);
+
+  // Dispatch attacker passive damage hook
+  const actorHook = getPassiveHook(actor);
+  if (actorHook?.onDamageCalc) {
+    const mod = actorHook.onDamageCalc({
+      state,
+      actor,
+      target,
+      skill: action,
+      hits,
+      actedFirst,
+      targetHasBuff,
+      basePower,
+      atkStat,
+      defStat,
+      critChance
+    });
+    if (mod) {
+      if (mod.basePower != null) basePower = mod.basePower;
+      if (mod.atkStat != null) atkStat = mod.atkStat;
+      if (mod.defStat != null) defStat = mod.defStat;
+      if (mod.critChance != null) critChance = mod.critChance;
+    }
+  }
+
+  if (actor.synergyBonuses?.skillPowerPct > 0) {
+    basePower *= (1 + actor.synergyBonuses.skillPowerPct / 100);
+  }
+
+  basePower *= actor.nextBoost;
+
+  // Priority +1 skills gain +15% Crit bonus in 2P Alternating Mode
+  if (state.isAlternating2P && (action.priority || 0) >= 1) critChance += 0.15;
+
+  critChance = clamp(critChance, 0, 1);
+
+  return {
+    fx,
+    hits,
+    typeMult,
+    stab,
+    basePower,
+    atkStat,
+    defStat,
+    critChance,
+    effectiveTargetApproval,
+    brokeShieldByBreaker
+  };
+}
+
+export function calculateDamagePreview(state, actor, target, rawSkill, opts = {}) {
+  if (!rawSkill || (rawSkill.kind !== 'attack' && rawSkill.kind !== 'copy')) {
+    return {
+      min: 0,
+      max: 0,
+      avg: 0,
+      expected: 0,
+      hits: 0,
+      typeMult: 1.0,
+      stab: 1.0,
+      critChance: 0,
+      hitChance: 1.0,
+      isSureHit: true,
+      effectiveCost: getEffectiveSkillCost(actor, rawSkill),
+      canKO: false,
+      likelyKO: false,
+      willBreakShield: false
+    };
+  }
+
+  let action = rawSkill;
+  if (action.kind === 'copy') {
+    if (target.lastAttackSkill) {
+      action = { ...target.lastAttackSkill, cost: 0 };
+    } else {
+      action = { ...action, kind: 'attack', power: 65 };
+    }
+  }
+
+  const actedFirst = opts.actedFirst != null
+    ? Boolean(opts.actedFirst)
+    : ((action.priority || 0) > 0 || getStat(actor, 'spd') > getStat(target, 'spd'));
+
+  const { sureHit, hitChance } = resolveHitChance(state, actor, target, action);
+  const params = computeAttackParams(state, actor, target, action, actedFirst, { previewMode: true });
+  const targetHook = getPassiveHook(target);
+  const critAllowed = targetHook?.onCritCheck
+    ? targetHook.onCritCheck({ state, actor, target, skill: action, isCrit: true }) !== false
+    : true;
+  const effCritChance = critAllowed ? params.critChance : 0;
+  const critExpMult = 1 + effCritChance * 0.4;
+
+  const basePerHit = params.basePower * (params.atkStat / params.defStat) * 0.36 * params.typeMult * params.stab;
+  const targetApprovalForHit = params.effectiveTargetApproval && !params.brokeShieldByBreaker;
+
+  let minTotal = 0;
+  let maxTotal = 0;
+  let avgTotal = 0;
+  let expTotal = 0;
+
+  for (let i = 0; i < params.hits; i++) {
+    let dmgFactor = 1.0;
+    if (targetHook?.onIncomingDamage) {
+      dmgFactor = targetHook.onIncomingDamage({
+        state,
+        target,
+        attackType: action.type,
+        dmg: dmgFactor,
+        isDelayed: false
+      });
+    }
+    if (!params.fx.ignoreShield) {
+      if (target.guarding) dmgFactor *= 0.60;
+      if (targetApprovalForHit && i === 0) dmgFactor *= 0.50;
+    }
+    const perHit = basePerHit * dmgFactor;
+    minTotal += Math.max(3, Math.round(perHit * 0.93));
+    maxTotal += Math.max(3, Math.round(perHit * 1.07));
+    avgTotal += Math.max(3, Math.round(perHit));
+    expTotal += Math.max(3, Math.round(perHit * critExpMult));
+  }
+
+  // Include expected multibot_relay follow-up if this attack triggers it (every 2nd attack)
+  let passiveBonus = 0;
+  if (actor.agent.passive.id === 'multibot_relay' && ((actor.attackCount + 1) % 2 === 0)) {
+    passiveBonus = Math.max(4, Math.round(21 * (params.atkStat / params.defStat) * 0.36 * params.typeMult));
+  }
+
+  const expected = Math.round((expTotal + passiveBonus) * hitChance);
+
+  return {
+    min: minTotal + passiveBonus,
+    max: maxTotal + passiveBonus,
+    avg: avgTotal + passiveBonus,
+    expected,
+    hits: params.hits,
+    typeMult: params.typeMult,
+    stab: params.stab,
+    critChance: effCritChance,
+    hitChance,
+    isSureHit: sureHit,
+    effectiveCost: getEffectiveSkillCost(actor, rawSkill),
+    canKO: (minTotal + passiveBonus) >= target.hp && hitChance >= 0.99,
+    likelyKO: expected >= target.hp,
+    willBreakShield: Boolean(target.approval && (params.fx.shieldBreaker || params.fx.dispelEnemy || !params.fx.ignoreShield))
+  };
 }
 
 export function applyOpeningPassives(state) {
@@ -265,22 +676,11 @@ export function applyOpeningPassives(state) {
   for (const side of ['player', 'enemy']) {
     const f = state.fighters[side];
     const opp = state.fighters[side === 'player' ? 'enemy' : 'player'];
-    f.enteredOnce = true;
-    if (f.agent.passive.id === 'national_seontok') {
-      const dmg = Math.max(4, Math.round(opp.hp * 0.08));
-      opp.hp = Math.max(1, opp.hp - dmg);
-      f.telemetry.totalDamageDealt += dmg;
-      events.push({
-        type: 'PASSIVE_TRIGGER',
-        side,
-        target: opp.side,
-        name: f.agent.passive.name,
-        message: `${f.agent.name}의 [${f.agent.passive.name}] 발동! ${opp.agent.name}에게 선제 알림 피해 -${dmg}!`,
-        damage: dmg,
-        vfx: 'SHOCKWAVE',
-        vfxType: f.agent.type
-      });
+    const hook = getPassiveHook(f);
+    if (hook?.onBattleStart) {
+      hook.onBattleStart({ state, fighter: f, opponent: opp, side, events });
     }
+    f.enteredOnce = true;
   }
   return events;
 }
@@ -289,30 +689,63 @@ function addMod(fighter, stat, val, turns) {
   fighter.modTimers.push({ stat, val, turns, justApplied: true });
 }
 
+function applyDispel(target, events, reasonText = '제거되었다') {
+  const hadPosBuff = target.modTimers.some(m => m.val > 0) || target.critBuff.turns > 0;
+  const hadApproval = target.approval;
+  target.modTimers = target.modTimers.filter(m => m.val < 0);
+  target.critBuff = { val: 0, turns: 0 };
+  target.approval = false;
+  if (hadPosBuff || hadApproval) {
+    events.push({
+      type: 'INFO',
+      side: target.side,
+      message: `${target.agent.name}의 버프와 방어막이 ${reasonText}!`
+    });
+    return true;
+  }
+  return false;
+}
+
+function applyCleanse(fighter, events, reasonText = '해제되었다') {
+  if (!fighter.debuff) return false;
+  const statusName = STATUSES[fighter.debuff.id]?.name || fighter.debuff.id;
+  fighter.debuff = null;
+  events.push({
+    type: 'INFO',
+    side: fighter.side,
+    message: `${fighter.agent.name}의 ${statusName} 상태가 ${reasonText}!`
+  });
+  return true;
+}
+
 function tryApplyDebuff(state, target, debuffId, chance, events) {
   if (!debuffId) return;
-  if (debuffId === 'HALLUCINATION' && target.agent.passive.id === 'citation_shield') {
-    events.push({ type: 'INFO', side: target.side, message: `${target.agent.name}의 [출처 검증]으로 환각을 무효화했다!` });
-    return;
-  }
-  let effChance = chance;
-  if (target.agent.passive.id === 'private_cloud') effChance *= 0.65;
-  if (target.synergyBonuses?.statusResist > 0) effChance *= (1 - target.synergyBonuses.statusResist);
-  if (state.rng() > effChance) return;
+  const hook = getPassiveHook(target);
 
-  if (target.agent.passive.id === 'muse_vm' && !target.flags.museVmUsed) {
-    target.flags.museVmUsed = true;
-    events.push({
-      type: 'PASSIVE_TRIGGER',
-      side: target.side,
-      name: target.agent.passive.name,
-      message: `${target.agent.name}의 [Muse Secure VM]이 ${josa(STATUSES[debuffId].name, '을/를')} 차단했다!`
-    });
-    return;
+  if (hook?.onReceiveStatus) {
+    const imm = hook.onReceiveStatus({ state, target, debuffId, phase: 'immune', events });
+    if (imm?.immune) return;
+  }
+
+  let effChance = chance;
+  if (hook?.onReceiveStatus) {
+    const ch = hook.onReceiveStatus({ state, target, debuffId, chance: effChance, phase: 'chance', events });
+    if (ch?.chance != null) effChance = ch.chance;
+  }
+  if (target.synergyBonuses?.statusResist > 0) effChance *= (1 - target.synergyBonuses.statusResist);
+  if (nextStateRandom(state) > effChance) return;
+
+  if (hook?.onReceiveStatus) {
+    const blk = hook.onReceiveStatus({ state, target, debuffId, phase: 'block', events });
+    if (blk?.blocked) return;
   }
 
   let dur = STATUSES[debuffId].duration;
-  if (target.agent.passive.id === 'private_cloud') dur = Math.max(1, dur - 1);
+  if (hook?.onReceiveStatus) {
+    const dr = hook.onReceiveStatus({ state, target, debuffId, duration: dur, phase: 'duration', events });
+    if (dr?.duration != null) dur = dr.duration;
+  }
+
   // OVERLOAD ticks immediately at end-of-turn (so dur=2 gives exact 2 ticks);
   // action/stat debuffs (BLOCKED, RATE_LIMIT, HALLUCINATION) skip same-turn decrement via justApplied.
   target.debuff = { id: debuffId, turns: dur, justApplied: debuffId !== 'OVERLOAD' };
@@ -325,35 +758,11 @@ function tryApplyDebuff(state, target, debuffId, chance, events) {
   });
 }
 
-function checkThresholdPassives(fighter, events) {
+function checkThresholdPassives(state, fighter, events) {
   if (fighter.hp <= 0) return;
-  if (fighter.agent.passive.id === 'dawn_reset' && !fighter.flags.pickleResetUsed && fighter.hp / fighter.maxHp <= 0.40) {
-    fighter.flags.pickleResetUsed = true;
-    const gained = fighter.maxTk - fighter.tk;
-    fighter.tk = fighter.maxTk;
-    const heal = Math.round(fighter.maxHp * 0.08);
-    const actualHeal = Math.min(heal, fighter.maxHp - fighter.hp);
-    fighter.hp += actualHeal;
-    events.push({
-      type: 'PASSIVE_TRIGGER',
-      side: fighter.side,
-      name: fighter.agent.passive.name,
-      tkDelta: gained,
-      message: `⏰ ${fighter.agent.name}의 [새벽 4시 초기화] 발동! 토큰 100% 충전${actualHeal > 0 ? ` + HP +${actualHeal} 복구` : ''}!`
-    });
-  }
-  if (fighter.agent.passive.id === 'gh_actions_async' && !fighter.flags.ghAsyncUsed && fighter.hp / fighter.maxHp <= 0.50) {
-    fighter.flags.ghAsyncUsed = true;
-    const gained = Math.min(25, fighter.maxTk - fighter.tk);
-    fighter.tk = Math.min(fighter.maxTk, fighter.tk + 25);
-    fighter.approval = true;
-    events.push({
-      type: 'PASSIVE_TRIGGER',
-      side: fighter.side,
-      name: fighter.agent.passive.name,
-      tkDelta: gained,
-      message: `⚙️ ${fighter.agent.name}의 [GitHub Actions 비동기] 발동! +25 TK & 🛡️ 승인 대기 획득!`
-    });
+  const hook = getPassiveHook(fighter);
+  if (hook?.onThreshold) {
+    hook.onThreshold({ state, fighter, events });
   }
 }
 
@@ -385,28 +794,28 @@ function checkFaintOrWin(state, fallenSide, events) {
 export function resolveAlternatingOrder(state) {
   const p = state.fighters.player;
   const e = state.fighters.enemy;
-  const pFirstBonus = state.turn === 1 && p.agent.passive.id === 'morning_brief' ? 1 : 0;
-  const eFirstBonus = state.turn === 1 && e.agent.passive.id === 'morning_brief' ? 1 : 0;
-  if (pFirstBonus !== eFirstBonus) return pFirstBonus > eFirstBonus ? ['player', 'enemy'] : ['enemy', 'player'];
+  const pBonus = getPassiveHook(p)?.onTurnOrderPriority?.({ state, fighter: p, action: null })?.bonus || 0;
+  const eBonus = getPassiveHook(e)?.onTurnOrderPriority?.({ state, fighter: e, action: null })?.bonus || 0;
+  if (pBonus !== eBonus) return pBonus > eBonus ? ['player', 'enemy'] : ['enemy', 'player'];
   const pSpd = getStat(p, 'spd');
   const eSpd = getStat(e, 'spd');
   if (pSpd !== eSpd) return pSpd > eSpd ? ['player', 'enemy'] : ['enemy', 'player'];
-  return state.rng() < 0.5 ? ['player', 'enemy'] : ['enemy', 'player'];
+  return nextStateRandom(state) < 0.5 ? ['player', 'enemy'] : ['enemy', 'player'];
 }
 
 export function resolveActionOrderDetailed(state, playerAction, enemyAction) {
   const p = state.fighters.player;
   const e = state.fighters.enemy;
 
-  const pMorning = state.turn === 1 && p.agent.passive.id === 'morning_brief';
-  const eMorning = state.turn === 1 && e.agent.passive.id === 'morning_brief';
+  const pOrderHook = getPassiveHook(p)?.onTurnOrderPriority?.({ state, fighter: p, action: playerAction }) || null;
+  const eOrderHook = getPassiveHook(e)?.onTurnOrderPriority?.({ state, fighter: e, action: enemyAction }) || null;
   const pBasePrio = playerAction.priority || 0;
   const eBasePrio = enemyAction.priority || 0;
-  const pPrio = pBasePrio + (pMorning ? 10 : 0);
-  const ePrio = eBasePrio + (eMorning ? 10 : 0);
+  const pPrio = pBasePrio + (pOrderHook?.bonus || 0);
+  const ePrio = eBasePrio + (eOrderHook?.bonus || 0);
 
-  const prioLabel = (act, morning) => {
-    if (morning) return '☀️ 모닝 브리핑 선공';
+  const prioLabel = (act, hookRes) => {
+    if (hookRes?.label) return hookRes.label;
     if (act.kind === 'switch') return '🔄 최우선 교체 (+3)';
     if (act.kind === 'guard') return '🛡️ 선제 방어 (+2)';
     if ((act.priority || 0) >= 1) return `⚡ 선제 스킬 (+${act.priority})`;
@@ -417,10 +826,10 @@ export function resolveActionOrderDetailed(state, playerAction, enemyAction) {
     const first = pPrio > ePrio ? 'player' : 'enemy';
     const second = first === 'player' ? 'enemy' : 'player';
     const firstAct = first === 'player' ? playerAction : enemyAction;
-    const firstMorning = first === 'player' ? pMorning : eMorning;
+    const firstHook = first === 'player' ? pOrderHook : eOrderHook;
     return {
       order: [first, second],
-      reasonFirst: prioLabel(firstAct, firstMorning),
+      reasonFirst: prioLabel(firstAct, firstHook),
       reasonSecond: '후공 반격'
     };
   }
@@ -439,7 +848,7 @@ export function resolveActionOrderDetailed(state, playerAction, enemyAction) {
     };
   }
 
-  const first = state.rng() < 0.5 ? 'player' : 'enemy';
+  const first = nextStateRandom(state) < 0.5 ? 'player' : 'enemy';
   const second = first === 'player' ? 'enemy' : 'player';
   return {
     order: [first, second],
@@ -466,7 +875,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   }
 
   // Rate limit stall check
-  if (actor.debuff?.id === 'RATE_LIMIT' && state.rng() < 0.25) {
+  if (actor.debuff?.id === 'RATE_LIMIT' && nextStateRandom(state) < 0.25) {
     actor.guarding = false;
     actor.usedGuardLastTurn = false;
     events.push({
@@ -499,7 +908,8 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
 
   let action = rawAction;
   let cost = getEffectiveSkillCost(actor, rawAction);
-  if (actor.debuff?.id === 'BLOCKED' && cost >= 30) {
+  const baseCost = rawAction.cost || 0;
+  if (actor.debuff?.id === 'BLOCKED' && baseCost >= 30) {
     events.push({
       type: 'INFO',
       side,
@@ -569,9 +979,8 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
       actor.hp += actual;
       events.push({ type: 'HEAL', side, amount: actual, message: `${actor.agent.name}의 HP가 +${actual} 회복되었다!` });
     }
-    if (fx.cleanse && actor.debuff) {
-      events.push({ type: 'INFO', side, message: `${actor.agent.name}의 ${STATUSES[actor.debuff.id].name} 상태가 해제되었다!` });
-      actor.debuff = null;
+    if (fx.cleanse) {
+      applyCleanse(actor, events, '해제되었다');
     }
     if (fx.selfTk) {
       const g = Math.min(fx.selfTk, actor.maxTk - actor.tk);
@@ -582,20 +991,23 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
     if (fx.nextFree) actor.nextFree = true;
     if (fx.selfCritBuff) actor.critBuff = { ...fx.selfCritBuff, justApplied: true };
     if (fx.dispelEnemy) {
-      target.modTimers = target.modTimers.filter(m => m.val < 0);
-      target.approval = false;
-      events.push({ type: 'INFO', side: oppSide, message: `${target.agent.name}의 모든 버프와 방어막이 해제되었다!` });
+      applyDispel(target, events, '해제되었다');
     }
     if (fx.delayedHit) {
       if (!state.sidePendingHits) state.sidePendingHits = { player: [], enemy: [] };
       state.sidePendingHits[oppSide].push({
         ...fx.delayedHit,
         sourceSide: side,
+        sourceFighterIdx: state.activeIdx[side],
         sourceAtk: getStat(actor, 'atk'),
         sourceStab: fx.delayedHit.type === actor.agent.type ? 1.15 : 1.0,
         justApplied: true
       });
-      events.push({ type: 'INFO', side, message: `${fx.delayedHit.delay}턴 후 [${fx.delayedHit.name}]이 예약되었다!` });
+      events.push({
+        type: 'INFO',
+        side,
+        message: `${fx.delayedHit.delay}턴 후 ${josa(`[${fx.delayedHit.name}]`, '이/가')} 예약되었다!`
+      });
     }
     events.push({
       type: 'SUPPORT_RESOLVE',
@@ -612,13 +1024,8 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   actor.attackCount += 1;
 
   // Accuracy / Evasion check
-  const sureHit = actor.agent.passive.id === 'native_api';
-  let hitChance = 1.0;
-  if (!sureHit) {
-    if (actor.debuff?.id === 'HALLUCINATION') hitChance -= 0.25;
-    if (target.agent.passive.id === 'cursor_worktree' && state.turn <= 2) hitChance -= 0.20;
-  }
-  if (!sureHit && state.rng() > hitChance) {
+  const { sureHit, hitChance } = resolveHitChance(state, actor, target, action);
+  if (!sureHit && nextStateRandom(state) > hitChance) {
     if (actor.debuff?.id === 'HALLUCINATION') {
       const selfDmg = 10;
       actor.hp = Math.max(0, actor.hp - selfDmg);
@@ -628,6 +1035,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
         damage: selfDmg,
         message: `🌀 ${josa(actor.agent.name, '이/가')} 환각으로 빗나가며 스스로 -${selfDmg} 피해를 입었다!`
       });
+      checkThresholdPassives(state, actor, events);
       if (actor.hp <= 0) checkFaintOrWin(state, side, events);
     } else {
       events.push({
@@ -641,77 +1049,44 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   }
 
   if (fx.dispelEnemy) {
-    const hadPosBuff = target.modTimers.some(m => m.val > 0) || target.critBuff.turns > 0;
-    const hadApproval = target.approval;
-    target.modTimers = target.modTimers.filter(m => m.val < 0);
-    target.critBuff = { val: 0, turns: 0 };
-    target.approval = false;
-    if (hadPosBuff || hadApproval) {
-      events.push({ type: 'INFO', side: oppSide, message: `${target.agent.name}의 버프와 방어막이 팩트체크로 제거되었다!` });
-    }
+    applyDispel(target, events, '팩트체크로 제거되었다');
   }
 
-  const hits = action.hits || 1;
-  let totalDealt = 0;
-  let anyCrit = false;
-  let typeMult = getTypeMultiplier(action.type, target.agent.type, state.isTeam3v3);
-  if (target.tourneyWeakShield && typeMult > 1.0) typeMult = 1.0;
-  const stab = action.type === actor.agent.type ? 1.15 : 1.0;
-
-  let basePower = action.power || 40;
-  if (fx.turnScalePower) {
-    basePower += Math.min(fx.turnScaleMax || 30, (state.turn - 1) * fx.turnScalePower);
-  }
-  if (fx.bonusIfDebuffed && target.debuff) basePower *= fx.bonusIfDebuffed;
-  if (fx.bonusIfHighHp && target.hp / target.maxHp >= 0.5) basePower *= fx.bonusIfHighHp;
-  const actorHasBuff = actor.modTimers.some(m => m.val > 0) || actor.critBuff.turns > 0 || actor.approval || actor.regen.turns > 0;
-  const targetHasBuff = target.modTimers.some(m => m.val > 0) || target.critBuff.turns > 0 || target.approval;
-  if (fx.bonusIfSelfBuffed && actorHasBuff) basePower *= fx.bonusIfSelfBuffed;
-  if (fx.executeThreshold && target.hp / target.maxHp <= fx.executeThreshold) basePower *= fx.executeBonus;
-  if (fx.fasterBonus && getStat(actor, 'spd') > getStat(target, 'spd')) basePower *= fx.fasterBonus;
-  if (fx.shieldBreaker && target.approval) {
-    basePower *= fx.shieldBreaker;
+  const params = computeAttackParams(state, actor, target, action, actedFirst, { previewMode: false });
+  if (params.brokeShieldByBreaker) {
     target.approval = false;
   }
-
-  if (actor.agent.passive.id === 'moa_fusion') basePower *= 1.12;
-  if (actor.agent.passive.id === 'wide_research' && (hits > 1 || actor.nextBoost > 1.0)) basePower *= 1.15;
-  if (actor.agent.passive.id === 'citation_shield' && !targetHasBuff) basePower *= 1.09;
-  if (actor.synergyBonuses?.skillPowerPct > 0) basePower *= (1 + actor.synergyBonuses.skillPowerPct / 100);
-
-  basePower *= actor.nextBoost;
   actor.nextBoost = 1.0;
 
-  let atkStat = fx.useDefAsAtk ? getStat(actor, 'def') : getStat(actor, 'atk');
-  if (state.turn % 2 === 1 && actor.agent.passive.id === 'morning_brief') {
-    atkStat = Math.round(atkStat * 1.10);
-  }
-
-  let defStat = fx.ignoreDefBuff ? Math.min(target.baseDef, getStat(target, 'def')) : getStat(target, 'def');
-  if (actor.agent.passive.id === 'arch_insight') {
-    defStat = Math.max(10, Math.round(defStat * 0.89));
-  }
-
-  let critChance = 0.08 + (fx.bonusCrit || 0) + (actor.critBuff.turns > 0 ? actor.critBuff.val : 0) + (actor.synergyBonuses?.critBonus || 0);
-  if (actor.agent.passive.id === 'parallel_container' && actedFirst) critChance += 0.20;
-  // P1: Priority +1 skills gain +15% Crit bonus in 2P Alternating Mode!
-  if (state.isAlternating2P && (action.priority || 0) >= 1) critChance += 0.15;
-
+  const targetHook = getPassiveHook(target);
   const hitResults = [];
-  for (let i = 0; i < hits; i++) {
-    let isCrit = state.rng() < critChance;
-    if (isCrit && target.agent.passive.id === 'enterprise_gov') isCrit = false;
+  let totalDealt = 0;
+  let anyCrit = false;
+
+  for (let i = 0; i < params.hits; i++) {
+    let isCrit = nextStateRandom(state) < params.critChance;
+    if (isCrit && targetHook?.onCritCheck) {
+      isCrit = targetHook.onCritCheck({ state, actor, target, skill: action, isCrit }) !== false;
+    }
     const critMult = isCrit ? 1.4 : 1.0;
     if (isCrit) {
       anyCrit = true;
       actor.telemetry.crits += 1;
     }
 
-    const variance = 0.93 + state.rng() * 0.14;
-    let dmg = basePower * (atkStat / defStat) * 0.36 * typeMult * stab * critMult * variance;
+    const variance = 0.93 + nextStateRandom(state) * 0.14;
+    let dmg = params.basePower * (params.atkStat / params.defStat) * 0.36 * params.typeMult * params.stab * critMult * variance;
 
-    if (target.agent.passive.id === 'world_model' && target.lastHitType === action.type) dmg *= 0.75;
-    if (target.agent.passive.id === 'self_hosted' && (action.type === 'CLOUD' || action.type === 'LIFE')) dmg *= 0.85;
+    if (targetHook?.onIncomingDamage) {
+      dmg = targetHook.onIncomingDamage({
+        state,
+        target,
+        attackType: action.type,
+        dmg,
+        isDelayed: false
+      });
+    }
+
     if (!fx.ignoreShield) {
       if (target.guarding) dmg *= 0.60;
       if (target.approval && i === 0) {
@@ -732,7 +1107,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
   actor.telemetry.totalDamageDealt += totalDealt;
   actor.telemetry.maxSingleHit = Math.max(actor.telemetry.maxSingleHit, totalDealt);
 
-  const effText = typeMult > 1 ? '효과가 굉장했다!' : typeMult < 1 ? '효과가 별로인 듯하다...' : '';
+  const effText = params.typeMult > 1 ? '효과가 굉장했다!' : params.typeMult < 1 ? '효과가 별로인 듯하다...' : '';
   events.push({
     type: 'DAMAGE',
     side: oppSide,
@@ -743,7 +1118,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
     intensity: action.intensity || 'medium',
     hits: hitResults,
     totalDamage: totalDealt,
-    typeMult,
+    typeMult: params.typeMult,
     crit: anyCrit,
     message: `${target.agent.name}에게 ${totalDealt} 피해!${anyCrit ? ' 급소에 맞았다!' : ''}${effText ? ' ' + effText : ''}`
   });
@@ -760,28 +1135,37 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
     actor.hp += actual;
     if (actual > 0) events.push({ type: 'HEAL', side, amount: actual, message: `${actor.agent.name} HP +${actual} 회복!` });
   }
-  if (fx.cleanse && actor.debuff) {
-    actor.debuff = null;
-    events.push({ type: 'INFO', side, message: `${actor.agent.name}의 상태이상이 디버깅으로 해제되었다!` });
+  if (fx.cleanse) {
+    applyCleanse(actor, events, '디버깅으로 해제되었다');
   }
   if (fx.selfStat) {
     const k = Object.keys(fx.selfStat).find(x => x !== 'turns');
     addMod(actor, k, fx.selfStat[k], fx.selfStat.turns);
+  }
+  if (fx.selfStat2) {
+    const k = Object.keys(fx.selfStat2).find(x => x !== 'turns');
+    addMod(actor, k, fx.selfStat2[k], fx.selfStat2.turns);
   }
   if (fx.delayedHit) {
     if (!state.sidePendingHits) state.sidePendingHits = { player: [], enemy: [] };
     state.sidePendingHits[oppSide].push({
       ...fx.delayedHit,
       sourceSide: side,
+      sourceFighterIdx: state.activeIdx[side],
       sourceAtk: getStat(actor, 'atk'),
       sourceStab: fx.delayedHit.type === actor.agent.type ? 1.15 : 1.0,
       justApplied: true
+    });
+    events.push({
+      type: 'INFO',
+      side,
+      message: `${fx.delayedHit.delay}턴 후 ${josa(`[${fx.delayedHit.name}]`, '이/가')} 예약되었다!`
     });
   }
 
   if (target.hp > 0) {
     if (fx.status) tryApplyDebuff(state, target, fx.status.id, fx.status.chance, events);
-    if (fx.enemyStatChance && state.rng() < fx.enemyStatChance.chance) {
+    if (fx.enemyStatChance && nextStateRandom(state) < fx.enemyStatChance.chance) {
       addMod(target, fx.enemyStatChance.stat, fx.enemyStatChance.val, fx.enemyStatChance.turns);
       events.push({ type: 'INFO', side: oppSide, message: `${target.agent.name}의 ${josa(fx.enemyStatChance.stat.toUpperCase(), '이/가')} 하락했다!` });
     }
@@ -790,31 +1174,26 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
       target.tk -= drained;
       events.push({ type: 'TK_DRAIN', side: oppSide, amount: drained, message: `${target.agent.name}의 토큰 -${drained} TK 소멸!` });
     }
-    if (target.agent.passive.id === 'call_summary_drain') {
-      const stolen = Math.min(6, actor.tk);
-      if (stolen > 0) {
-        actor.tk -= stolen;
-        target.tk = Math.min(target.maxTk, target.tk + stolen);
-        events.push({ type: 'PASSIVE_TRIGGER', side: oppSide, name: target.agent.passive.name, tkDelta: stolen, message: `📞 ${target.agent.name}의 [통화 녹음]으로 +${stolen} TK 흡수!` });
-      }
+    if (targetHook?.onPostHitTaken) {
+      targetHook.onPostHitTaken({ state, actor, target, side, oppSide, events });
     }
-    checkThresholdPassives(target, events);
+    checkThresholdPassives(state, target, events);
   }
 
-  if (target.hp > 0 && actor.agent.passive.id === 'multibot_relay' && actor.attackCount % 2 === 0) {
-    const bonusDmg = Math.max(4, Math.round(21 * (atkStat / defStat) * 0.36 * typeMult));
-    target.hp = Math.max(0, target.hp - bonusDmg);
-    actor.telemetry.totalDamageDealt += bonusDmg;
-    events.push({
-      type: 'PASSIVE_DAMAGE',
-      side: oppSide,
-      attacker: side,
-      damage: bonusDmg,
-      vfx: 'PROJECTILE',
-      vfxType: actor.agent.type,
-      message: `🤖 ${actor.agent.name}의 [멀티봇 릴레이] 서브 봇 추격타 -${bonusDmg}!`
+  const actorHook = getPassiveHook(actor);
+  if (actorHook?.onPostAttack) {
+    actorHook.onPostAttack({
+      state,
+      actor,
+      target,
+      side,
+      oppSide,
+      atkStat: params.atkStat,
+      defStat: params.defStat,
+      typeMult: params.typeMult,
+      events,
+      checkThresholdPassives: (f, evs) => checkThresholdPassives(state, f, evs)
     });
-    checkThresholdPassives(target, events);
   }
 
   let recoilDmg = 0;
@@ -828,7 +1207,7 @@ export function executeSingleAction(state, side, rawAction, actedFirst = false) 
       damage: recoilDmg,
       message: `${josa(actor.agent.name, '이/가')} 반동으로 -${recoilDmg} 피해를 입었다!`
     });
-    checkThresholdPassives(actor, events);
+    checkThresholdPassives(state, actor, events);
   }
 
   if (target.hp <= 0) {
@@ -849,6 +1228,7 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
 
   for (const side of ['player', 'enemy']) {
     const f = state.fighters[side];
+    const fHook = getPassiveHook(f);
     const wasGuarding = f.guarding;
 
     const stillPending = [];
@@ -861,14 +1241,25 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
       ph.delay -= 1;
       if (ph.delay <= 0) {
         if (f.hp > 0) {
-          const src = state.fighters[ph.sourceSide];
+          const srcTeam = state.teams?.[ph.sourceSide];
+          const src = (srcTeam && ph.sourceFighterIdx != null && srcTeam[ph.sourceFighterIdx])
+            ? srcTeam[ph.sourceFighterIdx]
+            : state.fighters[ph.sourceSide];
+
           let mult = getTypeMultiplier(ph.type, f.agent.type, state.isTeam3v3);
           if (f.tourneyWeakShield && mult > 1.0) mult = 1.0;
-          const srcAtk = ph.sourceAtk || getStat(src, 'atk');
+          const srcAtk = ph.sourceAtk || (src ? getStat(src, 'atk') : 80);
           const stab = ph.sourceStab || 1.0;
           let rawDmg = ph.power * (srcAtk / getStat(f, 'def')) * 0.36 * mult * stab;
-          if (f.agent.passive.id === 'world_model' && f.lastHitType === ph.type) rawDmg *= 0.75;
-          if (f.agent.passive.id === 'self_hosted' && (ph.type === 'CLOUD' || ph.type === 'LIFE')) rawDmg *= 0.85;
+          if (fHook?.onIncomingDamage) {
+            rawDmg = fHook.onIncomingDamage({
+              state,
+              target: f,
+              attackType: ph.type,
+              dmg: rawDmg,
+              isDelayed: true
+            });
+          }
           if (wasGuarding) rawDmg *= 0.60;
           if (f.approval) {
             rawDmg *= 0.50;
@@ -878,7 +1269,10 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
           const dmg = Math.max(5, Math.round(rawDmg));
           f.hp = Math.max(0, f.hp - dmg);
           f.lastHitType = ph.type;
-          if (src) src.telemetry.totalDamageDealt += dmg;
+          if (src) {
+            src.telemetry.totalDamageDealt += dmg;
+            src.telemetry.maxSingleHit = Math.max(src.telemetry.maxSingleHit, dmg);
+          }
           if (f.hp <= 0 && !f.faintEmitted && src) src.telemetry.kos += 1;
           events.push({
             type: 'DELAYED_DAMAGE',
@@ -889,7 +1283,7 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
             vfxType: ph.type,
             message: `⏱️ 예약된 [${ph.name}] 발동! ${f.agent.name}에게 -${dmg} 피해!`
           });
-          checkThresholdPassives(f, events);
+          checkThresholdPassives(state, f, events);
         } else {
           // Target already fainted this turn before replacement; defer 1 turn so it detonates on incoming fighter
           ph.delay = 1;
@@ -914,7 +1308,7 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
         damage: dot,
         message: `🔥 ${josa(f.agent.name, '이/가')} 과부하로 -${dot} 지속 피해를 입었다!`
       });
-      checkThresholdPassives(f, events);
+      checkThresholdPassives(state, f, events);
     }
 
     if (f.hp > 0 && f.regen.turns > 0) {
@@ -925,29 +1319,21 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
       if (actual > 0) events.push({ type: 'HEAL', side, amount: actual, message: `💚 ${f.agent.name} 지속 회복 +${actual} HP!` });
     }
 
-    // Active OpenAI Dots Always-On
-    if (f.hp > 0 && f.agent.passive.id === 'always_on') {
-      const heal = Math.max(3, Math.round(f.maxHp * 0.03));
-      const actualHp = Math.min(heal, f.maxHp - f.hp);
-      f.hp += actualHp;
-      f.tk = Math.min(f.maxTk, f.tk + 5);
-      if (actualHp > 0) events.push({ type: 'HEAL', side, amount: actualHp, message: `☁️ ${f.agent.name} [Always-On] +${actualHp} HP, +5 TK!` });
+    // Active fighter onTurnEnd passive hook (e.g. OpenAI Dots Always-On, Devin Auto Pipeline)
+    if (fHook?.onTurnEnd) {
+      fHook.onTurnEnd({ state, fighter: f, side, events });
     }
 
-    // Bench OpenAI Dots Always-On + gentle bench TK regen in 3vs3
+    // Bench TK regen + onBenchTurnEnd passive hook in 3vs3
     if (state.isTeam3v3) {
       for (const b of getAliveBench(state, side)) {
         const bf = b.fighter;
         bf.tk = Math.min(bf.maxTk, bf.tk + 8);
-        if (bf.agent.passive.id === 'always_on') {
-          bf.hp = Math.min(bf.maxHp, bf.hp + Math.round(bf.maxHp * 0.05));
-          bf.tk = Math.min(bf.maxTk, bf.tk + 5);
+        const bHook = getPassiveHook(bf);
+        if (bHook?.onBenchTurnEnd) {
+          bHook.onBenchTurnEnd({ state, fighter: bf, side });
         }
       }
-    }
-
-    if (f.hp > 0 && f.agent.passive.id === 'auto_pipeline' && f.devinAtkBonus < 25) {
-      f.devinAtkBonus = Math.min(25, f.devinAtkBonus + 5);
     }
 
     const suddenTurn = state.isTeam3v3 ? 28 : 16;
@@ -960,6 +1346,7 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
         damage: sd,
         message: `⚠️ 서든데스 서버 과열! ${f.agent.name} -${sd} 피해!`
       });
+      checkThresholdPassives(state, f, events);
     }
 
     if (f.debuff) {
@@ -1001,7 +1388,7 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
     } else {
       const pSpd = getStat(state.fighters.player, 'spd');
       const eSpd = getStat(state.fighters.enemy, 'spd');
-      const loser = pSpd > eSpd ? 'enemy' : eSpd > pSpd ? 'player' : (state.rng() < 0.5 ? 'enemy' : 'player');
+      const loser = pSpd > eSpd ? 'enemy' : eSpd > pSpd ? 'player' : (nextStateRandom(state) < 0.5 ? 'enemy' : 'player');
       checkFaintOrWin(state, loser, events);
     }
   } else {
@@ -1014,4 +1401,67 @@ export function resolveTurnEnd(state, { preserveGuards = false, preserveGuardSid
   }
 
   return events;
+}
+
+/**
+ * Resolves one complete turn in-place (action order -> single actions -> optional 3vs3 autoSwitch -> turn end).
+ */
+export function resolveTurn(state, playerAction, enemyAction, opts = {}) {
+  const events = [];
+  if (state.winner) return { state, events, order: null };
+
+  const orderInfo = resolveActionOrderDetailed(state, playerAction, enemyAction);
+  const { order } = orderInfo;
+  let fainted = false;
+
+  for (let i = 0; i < order.length; i++) {
+    if (state.winner) break;
+    const side = order[i];
+    if (state.fighters[side].hp <= 0) continue;
+    const action = side === 'player' ? playerAction : enemyAction;
+    const evs = executeSingleAction(state, side, action, i === 0);
+    for (let k = 0; k < evs.length; k++) {
+      events.push(evs[k]);
+      if (evs[k].type === 'FAINT') fainted = true;
+    }
+    if (state.isTeam3v3 && typeof opts.autoSwitch === 'function') {
+      for (const sd of ['player', 'enemy']) {
+        if (!state.winner && state.fighters[sd].hp <= 0 && getAliveBench(state, sd).length > 0) {
+          const nextIdx = opts.autoSwitch(state, sd);
+          if (nextIdx >= 0) {
+            const swEvs = switchFighter(state, sd, nextIdx);
+            for (let k = 0; k < swEvs.length; k++) events.push(swEvs[k]);
+          }
+        }
+      }
+    }
+    if (fainted) break;
+  }
+
+  if (!state.winner) {
+    const endEvs = resolveTurnEnd(state, opts.turnEndOpts);
+    for (let k = 0; k < endEvs.length; k++) events.push(endEvs[k]);
+    if (state.isTeam3v3 && typeof opts.autoSwitch === 'function') {
+      for (const sd of ['player', 'enemy']) {
+        if (!state.winner && state.fighters[sd].hp <= 0 && getAliveBench(state, sd).length > 0) {
+          const nextIdx = opts.autoSwitch(state, sd);
+          if (nextIdx >= 0) {
+            const swEvs = switchFighter(state, sd, nextIdx);
+            for (let k = 0; k < swEvs.length; k++) events.push(swEvs[k]);
+          }
+        }
+      }
+    }
+  }
+
+  return { state, events, order: orderInfo };
+}
+
+/**
+ * Deterministic turn-step wrapper around resolveTurn.
+ * By default returns a cloned next state (pure reducer). Pass { mutate: true } for in-place execution.
+ */
+export function stepTurn(state, playerAction, enemyAction, opts = {}) {
+  const targetState = opts.mutate ? state : cloneBattleState(state);
+  return resolveTurn(targetState, playerAction, enemyAction, opts);
 }

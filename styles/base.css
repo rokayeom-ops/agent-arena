@@ -1,0 +1,385 @@
+/* ==================== AGENT ARENA v3.5 — BASE & TOKENS ==================== */
+:root {
+  --bg: #040712;
+  --panel: rgba(8, 15, 32, 0.78);
+  --panel-solid: #081022;
+  --border: rgba(0, 240, 255, 0.24);
+  --border-strong: rgba(0, 240, 255, 0.62);
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  --cyber-cyan: #00f0ff;
+  --cyber-blue: #3b82f6;
+  --cyber-violet: #a855f7;
+  --accent: #00f0ff;
+  --accent-strong: #2563eb;
+  --hp-green: #22c55e;
+  --hp-yellow: #eab308;
+  --hp-red: #ef4444;
+  --tk-blue: #00f0ff;
+  /* WCAG AA lightened small badge text colors on dark backgrounds */
+  --type-life-text: #6ee7b7;
+  --type-oracle-text: #c4b5fd;
+  --type-code-text: #fde68a;
+  --type-cloud-text: #93c5fd;
+  --type-local-text: #fca5a5;
+  --scanline: repeating-linear-gradient(
+    0deg,
+    rgba(0, 240, 255, 0.028) 0px,
+    rgba(0, 240, 255, 0.028) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  --chamfer-sm: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  --chamfer-md: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  --chamfer-lg: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #app {
+  width: 100%;
+  max-width: 100vw;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overflow-x: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+  color: var(--text);
+  word-break: keep-all;
+  font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', -apple-system, sans-serif;
+}
+
+#arenaCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  z-index: 1;
+}
+
+/* Raised above .screen (z-index: 10) & HUD panels so damage popups & quote bubbles stay visible */
+#fxOverlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 24;
+  overflow: hidden;
+}
+
+.screen {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  overflow-x: hidden;
+}
+
+.hidden { display: none !important; }
+
+/* ==================== TEXT SELECTABILITY (LORE & LOGS) ==================== */
+.battle-log,
+.battle-log *,
+.codex-body,
+.codex-body *,
+.detail-quote,
+.type-lore,
+.type-lore * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ==================== WCAG AA TYPE BADGE TEXT CONTRAST ==================== */
+.type-badge[data-type="LIFE"],
+.roster-type[data-type="LIFE"],
+.hud-type[data-type="LIFE"],
+.ca-type[data-type="LIFE"],
+.det-type[data-type="LIFE"],
+.tc-node[data-type="LIFE"],
+.type-life,
+.roster-type[style*="#10b981"],
+.hud-type[style*="#10b981"],
+.ca-type[style*="#10b981"],
+.det-title span[style*="#10b981"],
+.tc-node[style*="#34d399"] {
+  color: var(--type-life-text) !important;
+}
+
+.type-badge[data-type="ORACLE"],
+.roster-type[data-type="ORACLE"],
+.hud-type[data-type="ORACLE"],
+.ca-type[data-type="ORACLE"],
+.det-type[data-type="ORACLE"],
+.tc-node[data-type="ORACLE"],
+.type-oracle,
+.roster-type[style*="#8b5cf6"],
+.hud-type[style*="#8b5cf6"],
+.ca-type[style*="#8b5cf6"],
+.det-title span[style*="#8b5cf6"],
+.tc-node[style*="#a78bfa"] {
+  color: var(--type-oracle-text) !important;
+}
+
+.type-badge[data-type="CODE"],
+.roster-type[data-type="CODE"],
+.hud-type[data-type="CODE"],
+.ca-type[data-type="CODE"],
+.det-type[data-type="CODE"],
+.tc-node[data-type="CODE"],
+.type-code,
+.roster-type[style*="#f59e0b"],
+.hud-type[style*="#f59e0b"],
+.ca-type[style*="#f59e0b"],
+.det-title span[style*="#f59e0b"],
+.tc-node[style*="#fbbf24"] {
+  color: var(--type-code-text) !important;
+}
+
+.type-badge[data-type="CLOUD"],
+.roster-type[data-type="CLOUD"],
+.hud-type[data-type="CLOUD"],
+.ca-type[data-type="CLOUD"],
+.det-type[data-type="CLOUD"],
+.tc-node[data-type="CLOUD"],
+.type-cloud,
+.roster-type[style*="#3b82f6"],
+.hud-type[style*="#3b82f6"],
+.ca-type[style*="#3b82f6"],
+.det-title span[style*="#3b82f6"],
+.tc-node[style*="#60a5fa"] {
+  color: var(--type-cloud-text) !important;
+}
+
+.type-badge[data-type="LOCAL"],
+.roster-type[data-type="LOCAL"],
+.hud-type[data-type="LOCAL"],
+.ca-type[data-type="LOCAL"],
+.det-type[data-type="LOCAL"],
+.tc-node[data-type="LOCAL"],
+.type-local,
+.roster-type[style*="#ef4444"],
+.hud-type[style*="#ef4444"],
+.ca-type[style*="#ef4444"],
+.det-title span[style*="#ef4444"],
+.tc-node[style*="#f87171"] {
+  color: var(--type-local-text) !important;
+}
+
+/* ==================== GLOBAL CYBER BUTTON BASE ==================== */
+button {
+  position: relative;
+  overflow: hidden;
+  font-family: inherit;
+  touch-action: manipulation;
+}
+
+button:not(:disabled)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 75%;
+  height: 100%;
+  background: linear-gradient(105deg, transparent 10%, rgba(0, 240, 255, 0.24) 50%, transparent 90%);
+  transform: skewX(-18deg);
+  transition: left 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+button:not(:disabled):hover::before {
+  left: 145%;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.96) !important;
+  filter: brightness(1.22);
+}
+
+/* Non-clipped focus rings */
+button:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #facc15;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.28);
+}
+
+/* clip-path & overflow:hidden compatible inner focus rings */
+.start-btn:focus-visible,
+.skill-btn:focus-visible,
+.guard-btn:focus-visible,
+.switch-btn:focus-visible,
+.mode-btn:focus-visible,
+.ghost-btn:focus-visible,
+.util-btn:focus-visible,
+.mini-btn:focus-visible,
+.match-slot:focus-visible,
+.codex-tab:focus-visible,
+.pick-tab:focus-visible,
+.tf-btn:focus-visible,
+.diff-btn:focus-visible,
+.roster-item:focus-visible,
+.ml-tab:focus-visible,
+.tr-btn:focus-visible,
+.switch-option:focus-visible,
+.team-mini-slot:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px #facc15, inset 0 0 12px rgba(250, 204, 21, 0.45) !important;
+  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.7)) !important;
+}
+
+/* ==================== SHARED ACTION BUTTONS & KEYCAPS ==================== */
+.ghost-btn, .util-btn, .mini-btn {
+  background: linear-gradient(180deg, rgba(14, 26, 54, 0.85), rgba(7, 13, 30, 0.92));
+  color: #e0f2fe;
+  border: 1px solid rgba(0, 240, 255, 0.34);
+  clip-path: var(--chamfer-sm);
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 12px rgba(0, 240, 255, 0.08), 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.12s, color 0.15s;
+}
+.ghost-btn:hover, .util-btn:hover, .mini-btn:hover {
+  border-color: var(--cyber-cyan);
+  color: #ffffff;
+  box-shadow: inset 0 0 16px rgba(0, 240, 255, 0.22), 0 0 18px rgba(0, 240, 255, 0.35);
+  transform: translateY(-1px);
+}
+.mini-btn { padding: 7px 12px; font-size: 12px; }
+.util-btn { padding: 5px 11px; font-size: 12px; }
+.util-btn.active {
+  border-color: var(--cyber-cyan);
+  background: rgba(0, 240, 255, 0.2);
+  color: #fff;
+}
+.util-btn.danger {
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+.util-btn.danger:hover {
+  border-color: #fb7185;
+  color: #fecdd3;
+  box-shadow: 0 0 16px rgba(244, 63, 94, 0.38);
+}
+.util-btn.danger[data-confirm="pending"] {
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.88), rgba(153, 27, 27, 0.96));
+  border-color: #fda4af;
+  color: #ffffff;
+  box-shadow: 0 0 20px rgba(244, 63, 94, 0.65);
+  animation: confirmPulse 0.75s ease-in-out infinite;
+}
+
+.kbd-hint {
+  display: inline-block;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  color: #94a3b8;
+  background: rgba(2, 6, 23, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 4px;
+  padding: 0 5px;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+/* ==================== WEBGL FALLBACK STATUS NOTICE ==================== */
+.webgl-fallback-notice {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 24px));
+  padding: 6px 14px;
+  background: rgba(28, 20, 6, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  border-left: 3px solid #f59e0b;
+  clip-path: var(--chamfer-sm);
+  color: #fde68a;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 16px rgba(245, 158, 11, 0.2);
+  pointer-events: auto;
+}
+
+/* ==================== GLOBAL CLICK RIPPLE & SPARKS ==================== */
+.cyber-ripple {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--rc, #00f0ff);
+  box-shadow: 0 0 14px var(--rc, #00f0ff), inset 0 0 8px var(--rc, #00f0ff);
+  transform: translate(-50%, -50%) scale(0.2);
+  pointer-events: none;
+  z-index: 70;
+  animation: cyberRippleOut 0.44s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cyber-ripple-diamond {
+  position: fixed;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--rc, #00f0ff);
+  transform: translate(-50%, -50%) rotate(45deg) scale(0.3);
+  pointer-events: none;
+  z-index: 70;
+  animation: cyberDiamondOut 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cyber-spark {
+  position: fixed;
+  width: 4px;
+  height: 4px;
+  background: var(--rc, #00f0ff);
+  box-shadow: 0 0 8px var(--rc, #00f0ff);
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 70;
+  animation: cyberSparkFly 0.36s ease-out forwards;
+}
+
+/* ==================== SHARED KEYFRAMES ==================== */
+@keyframes cyberRippleOut {
+  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.3); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(4.4); }
+}
+
+@keyframes cyberDiamondOut {
+  0% { opacity: 0.9; transform: translate(-50%, -50%) rotate(45deg) scale(0.35); }
+  100% { opacity: 0; transform: translate(-50%, -50%) rotate(135deg) scale(3.2); }
+}
+
+@keyframes cyberSparkFly {
+  0% { opacity: 1; transform: translate(-50%, -50%) translate(0, 0) scale(1.1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) translate(var(--dx), var(--dy)) scale(0.1); }
+}
+
+@keyframes npPulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+@keyframes confirmPulse {
+  0%, 100% { filter: brightness(1); transform: scale(1); }
+  50% { filter: brightness(1.18); transform: scale(1.02); }
+}

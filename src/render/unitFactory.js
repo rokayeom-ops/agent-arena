@@ -1,11 +1,49 @@
 import * as THREE from '../../vendor/three.module.js';
-import { GLTFLoader } from '../../vendor/GLTFLoader.js';
 import { TYPES } from '../data/types.js';
 import { UNIT_BUILDERS } from './unitBuilders.js';
 import { neonMat, glassMat } from './materials.js';
 
-const gltfLoader = new GLTFLoader();
+let gltfLoaderPromise = null;
 let modelManifestPromise = null;
+
+async function getGltfLoader() {
+  if (!gltfLoaderPromise) {
+    gltfLoaderPromise = import('../../vendor/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader());
+  }
+  return gltfLoaderPromise;
+}
+
+const GLB_CLIP_MODES = ['idle', 'attack', 'cast', 'hit', 'guard', 'ko'];
+
+function mapGlbActions(mixer, clips) {
+  const actions = new Map();
+  if (!clips || clips.length === 0) return actions;
+
+  for (const mode of GLB_CLIP_MODES) {
+    let clip = clips.find(c => (c.name || '').trim().toLowerCase() === mode);
+    if (!clip) {
+      clip = clips.find(c => (c.name || '').toLowerCase().includes(mode));
+    }
+    if (clip) {
+      const action = mixer.clipAction(clip);
+      if (mode === 'idle') {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+      } else {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = mode === 'ko';
+      }
+      actions.set(mode, action);
+    }
+  }
+
+  // Fallback to clip 0 for idle if no clip matched 'idle'
+  if (!actions.has('idle')) {
+    const fallback = mixer.clipAction(clips[0]);
+    fallback.setLoop(THREE.LoopRepeat, Infinity);
+    actions.set('idle', fallback);
+  }
+  return actions;
+}
 
 async function getAvailableGlbModels() {
   if (!modelManifestPromise) {
@@ -118,11 +156,14 @@ export async function createAgentUnit(agent) {
   let customAnimate = null;
   let eyeMeshes = [];
   let mixer = null;
+  let glbActions = new Map();
+  let activeGlbAction = null;
 
   const availableModels = await getAvailableGlbModels();
   let loadedGlb = false;
   if (availableModels.has(agent.id)) {
     try {
+      const gltfLoader = await getGltfLoader();
       const glbPath = `./assets/models/${agent.id}.glb`;
       const gltf = await gltfLoader.loadAsync(glbPath);
       const model = gltf.scene;
@@ -135,7 +176,12 @@ export async function createAgentUnit(agent) {
       rig.add(model);
       if (gltf.animations?.length) {
         mixer = new THREE.AnimationMixer(model);
-        mixer.clipAction(gltf.animations[0]).play();
+        glbActions = mapGlbActions(mixer, gltf.animations);
+        const idleAction = glbActions.get('idle');
+        if (idleAction) {
+          idleAction.play();
+          activeGlbAction = idleAction;
+        }
       }
       loadedGlb = true;
     } catch {
@@ -159,14 +205,19 @@ export async function createAgentUnit(agent) {
     }
   });
 
-  // Collect materials for hit flash
+  // Collect unique materials for hit flash (deduplicated via Set so shared materials never double-flash)
   const flashTargets = [];
+  const seenFlashMats = new Set();
   rig.traverse(obj => {
-    if (obj.isMesh && obj.material && 'emissive' in obj.material) {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!mat || seenFlashMats.has(mat) || !('emissive' in mat)) continue;
+      seenFlashMats.add(mat);
       flashTargets.push({
-        mat: obj.material,
-        origEmissive: obj.material.emissive.clone(),
-        origIntensity: obj.material.emissiveIntensity ?? 0
+        mat,
+        origEmissive: mat.emissive.clone(),
+        origIntensity: mat.emissiveIntensity ?? 0
       });
     }
   });
@@ -185,12 +236,35 @@ export async function createAgentUnit(agent) {
     }
   };
 
+  function transitionGlbClip(mode, fadeDur = 0.14) {
+    if (!mixer || glbActions.size === 0) return;
+    const target = glbActions.get(mode) || glbActions.get('idle');
+    if (!target) return;
+    if (activeGlbAction === target) {
+      if (mode !== 'idle') {
+        target.reset();
+        target.play();
+      }
+      return;
+    }
+    target.reset();
+    target.enabled = true;
+    target.setEffectiveTimeScale(1);
+    target.setEffectiveWeight(1);
+    target.play();
+    if (activeGlbAction) {
+      activeGlbAction.crossFadeTo(target, fadeDur, false);
+    }
+    activeGlbAction = target;
+  }
+
   function playMotion(mode, duration = 0.55) {
     state.mode = mode;
     state.modeTime = 0;
     state.modeDur = duration;
     if (mode === 'ko') state.isKo = true;
     if (mode === 'idle') state.isKo = false;
+    transitionGlbClip(mode, mode === 'hit' ? 0.08 : 0.14);
   }
 
   function triggerHitFlash(duration = 0.11) {
@@ -286,24 +360,36 @@ export async function createAgentUnit(agent) {
         rig.position.z = THREE.MathUtils.lerp(1.55, 0, k);
         rig.rotation.x = THREE.MathUtils.lerp(0.28, 0, k);
       }
-      if (p >= 1) state.mode = 'idle';
+      if (p >= 1) {
+        state.mode = 'idle';
+        transitionGlbClip('idle', 0.16);
+      }
     } else if (state.mode === 'cast') {
       const k = Math.sin(p * Math.PI);
       rig.position.y += k * 0.32;
       rig.rotation.x = -0.15 * k;
       rig.scale.setScalar(1 + k * 0.08);
-      if (p >= 1) state.mode = 'idle';
+      if (p >= 1) {
+        state.mode = 'idle';
+        transitionGlbClip('idle', 0.16);
+      }
     } else if (state.mode === 'hit') {
       const decay = 1 - p;
       rig.position.z = -0.52 * Math.sin(p * Math.PI);
       rig.position.x = Math.sin(p * 42) * 0.14 * decay;
       rig.rotation.x = -0.32 * Math.sin(p * Math.PI);
-      if (p >= 1) state.mode = 'idle';
+      if (p >= 1) {
+        state.mode = 'idle';
+        transitionGlbClip('idle', 0.16);
+      }
     } else if (state.mode === 'guard') {
       const k = Math.sin(p * Math.PI);
       rig.position.y -= k * 0.14;
       rig.scale.set(1 + k * 0.07, 1 - k * 0.1, 1 + k * 0.07);
-      if (p >= 1) state.mode = 'idle';
+      if (p >= 1) {
+        state.mode = 'idle';
+        transitionGlbClip('idle', 0.16);
+      }
     }
 
     if (state.statuses.debuff === 'HALLUCINATION') {

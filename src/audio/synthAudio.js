@@ -32,6 +32,18 @@ const SFX_FILES = {
   synergy: './assets/audio/sfx/sfx_synergy.wav'
 };
 
+// Stage 1: Core UI + immediate battle feedback; Stage 2: Remaining SFX staggered lazily
+const STAGE1_SFX_KEYS = [
+  'click',
+  'hover',
+  'error',
+  'battle_start',
+  'skill_lock',
+  'cast_charge',
+  'hit_light',
+  'hit_heavy'
+];
+
 class GameAudioEngine {
   constructor() {
     this.ctx = null;
@@ -39,7 +51,7 @@ class GameAudioEngine {
     this.bgmBus = null;
     this.bgmDuckGain = null;
     this.sfxBus = null;
-    this.muted = false;
+    this.muted = this._readStoredBool('aa_muted', false);
     this.bgmVol = this._readStoredVol('aa_bgm_vol', 0.48);
     this.sfxVol = this._readStoredVol('aa_sfx_vol', 0.80);
 
@@ -50,9 +62,12 @@ class GameAudioEngine {
     this.currentBgmNode = null;
     this.currentBgmGain = null;
     this.desiredBgmKey = 'lobby';
+    this.lastGameplayTrack = 'lobby';
+    this.isPreviewingBgm = false;
     this.bgmSeq = 0;
     this.pinchLocked = false;
     this.unlocked = false;
+    this.preloaded = false;
     this.lastHoverAt = 0;
 
     this._installUnlockHook();
@@ -68,6 +83,22 @@ class GameAudioEngine {
     } catch {
       return fallback;
     }
+  }
+
+  _readStoredBool(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) return fallback;
+      return raw === '1' || raw === 'true';
+    } catch {
+      return fallback;
+    }
+  }
+
+  _panFromSide(side) {
+    if (side === 'player') return -0.32;
+    if (side === 'enemy') return 0.32;
+    return 0;
   }
 
   _installVisibilityHook() {
@@ -172,10 +203,40 @@ class GameAudioEngine {
   }
 
   preloadAll() {
-    // Preload lightweight SFX lazily; BGM tracks load on demand to avoid decoding spike on first click
-    for (const [k, url] of Object.entries(SFX_FILES)) {
-      this._loadBuffer(`sfx:${k}`, url);
+    if (this.preloaded) return;
+    this.preloaded = true;
+
+    // Stage 1: Immediately preload core UI & battle feedback SFX
+    const stage1Set = new Set(STAGE1_SFX_KEYS);
+    for (const k of STAGE1_SFX_KEYS) {
+      if (SFX_FILES[k]) this._loadBuffer(`sfx:${k}`, SFX_FILES[k]);
     }
+
+    // Stage 2: Lazily stagger remaining SFX during idle slices so first click never spikes
+    const stage2Keys = Object.keys(SFX_FILES).filter(k => !stage1Set.has(k));
+    let idx = 0;
+    const batchSize = 2;
+
+    const scheduleNext = (delayMs = 140) => {
+      if (idx >= stage2Keys.length) return;
+      const runBatch = () => {
+        const end = Math.min(stage2Keys.length, idx + batchSize);
+        for (; idx < end; idx++) {
+          const k = stage2Keys[idx];
+          this._loadBuffer(`sfx:${k}`, SFX_FILES[k]);
+        }
+        if (idx < stage2Keys.length) scheduleNext(160);
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        setTimeout(() => {
+          window.requestIdleCallback(runBatch, { timeout: 600 });
+        }, delayMs);
+      } else {
+        setTimeout(runBatch, delayMs);
+      }
+    };
+
+    scheduleNext(260);
   }
 
   setBgmVolume(v) {
@@ -200,6 +261,7 @@ class GameAudioEngine {
 
   toggleMute() {
     this.muted = !this.muted;
+    try { localStorage.setItem('aa_muted', this.muted ? '1' : '0'); } catch {}
     if (this.ctx) {
       const now = this.ctx.currentTime;
       this.bgmBus.gain.setTargetAtTime(this.muted ? 0 : this.bgmVol, now, 0.05);
@@ -215,9 +277,13 @@ class GameAudioEngine {
     return BGM_TRACKS[this.currentBgmKey || this.desiredBgmKey]?.title || 'Protocol Nexus';
   }
 
-  async playBgm(key, fadeSec = 0.85) {
+  async playBgm(key, fadeSec = 0.85, { isPreview = false } = {}) {
     const seq = ++this.bgmSeq;
     this.desiredBgmKey = key;
+    if (!isPreview) {
+      this.lastGameplayTrack = key;
+      this.isPreviewingBgm = false;
+    }
     if (!this.unlocked) return;
     const info = BGM_TRACKS[key];
     if (!info) return;
@@ -268,12 +334,31 @@ class GameAudioEngine {
       };
     }
 
-    window.dispatchEvent(new CustomEvent('aa-bgm-changed', { detail: { key, title: info.title } }));
+    window.dispatchEvent(new CustomEvent('aa-bgm-changed', { detail: { key, title: info.title, isPreview } }));
+  }
+
+  previewBgm(trackName, fadeSec = 0.5) {
+    if (!BGM_TRACKS[trackName]) return;
+    if (!this.isPreviewingBgm) {
+      this.lastGameplayTrack = this.currentBgmKey || this.desiredBgmKey || this.lastGameplayTrack || 'lobby';
+    }
+    this.isPreviewingBgm = true;
+    return this.playBgm(trackName, fadeSec, { isPreview: true });
+  }
+
+  stopPreviewBgm(fadeSec = 0.65) {
+    if (!this.isPreviewingBgm) return;
+    this.isPreviewingBgm = false;
+    const restoreKey = this.lastGameplayTrack;
+    if (restoreKey && restoreKey !== this.currentBgmKey) {
+      return this.playBgm(restoreKey, fadeSec);
+    }
   }
 
   stopBgm(fadeSec = 0.45) {
     this.bgmSeq += 1;
     this.desiredBgmKey = null;
+    this.isPreviewingBgm = false;
     this.pinchLocked = false;
     if (!this.ctx || !this.currentBgmNode || !this.currentBgmGain) return;
     const now = this.ctx.currentTime;
@@ -289,11 +374,12 @@ class GameAudioEngine {
     } catch {}
   }
 
-  _playSfx(key, { vol = 1.0, rate = 1.0, jitter = 0 } = {}) {
+  _playSfx(key, { vol = 1.0, rate = 1.0, jitter = 0, side = null } = {}) {
     if (this.muted) return;
     const ctx = this._ensureContext();
     if (!ctx) return;
 
+    const panVal = this._panFromSide(side);
     const playBuf = (buf) => {
       if (!buf || this.muted) return;
       const src = ctx.createBufferSource();
@@ -301,7 +387,13 @@ class GameAudioEngine {
       src.playbackRate.value = rate + (jitter ? (Math.random() - 0.5) * jitter : 0);
       const g = ctx.createGain();
       g.gain.value = vol;
-      src.connect(g).connect(this.sfxBus);
+      if (panVal !== 0 && typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = panVal;
+        src.connect(g).connect(panner).connect(this.sfxBus);
+      } else {
+        src.connect(g).connect(this.sfxBus);
+      }
       src.start();
     };
 
@@ -334,72 +426,72 @@ class GameAudioEngine {
     this._playSfx('battle_start', { vol: 0.92 });
   }
 
-  playSkillLock(isUltimate = false) {
-    if (isUltimate) this._playSfx('ult_cutin', { vol: 0.95 });
-    else this._playSfx('skill_lock', { vol: 0.82 });
+  playSkillLock(isUltimate = false, side = null) {
+    if (isUltimate) this._playSfx('ult_cutin', { vol: 0.95, side });
+    else this._playSfx('skill_lock', { vol: 0.82, side });
   }
 
-  playCast(isUltimate = false, vfx = '') {
+  playCast(isUltimate = false, vfx = '', side = null) {
     if (isUltimate) {
       this.duckBgm(0.42, 0.55, 0.35);
-      this._playSfx('ult_cutin', { vol: 0.95 });
+      this._playSfx('ult_cutin', { vol: 0.95, side });
     } else if (vfx === 'BEAM') {
-      this._playSfx('beam', { vol: 0.82 });
+      this._playSfx('beam', { vol: 0.82, side });
     } else if (vfx === 'DASH_SLASH') {
-      this._playSfx('slash', { vol: 0.86, jitter: 0.08 });
+      this._playSfx('slash', { vol: 0.86, jitter: 0.08, side });
     } else {
-      this._playSfx('cast_charge', { vol: 0.72, jitter: 0.06 });
+      this._playSfx('cast_charge', { vol: 0.72, jitter: 0.06, side });
     }
   }
 
-  playPhoneRing() {
-    this._playSfx('phone_ring', { vol: 0.85 });
+  playPhoneRing(side = null) {
+    this._playSfx('phone_ring', { vol: 0.85, side });
   }
 
-  playHit(typeMult = 1.0, crit = false, isUlt = false, vfx = '') {
+  playHit(typeMult = 1.0, crit = false, isUlt = false, vfx = '', side = null) {
     if (isUlt) {
       this.duckBgm(0.48, 0.42, 0.32);
-      this._playSfx('hit_ult', { vol: 0.98 });
+      this._playSfx('hit_ult', { vol: 0.98, side });
     } else if (vfx === 'DASH_SLASH') {
-      this._playSfx('slash', { vol: 0.85, jitter: 0.08 });
-      this._playSfx('hit_heavy', { vol: 0.75, jitter: 0.06 });
+      this._playSfx('slash', { vol: 0.85, jitter: 0.08, side });
+      this._playSfx('hit_heavy', { vol: 0.75, jitter: 0.06, side });
     } else if (vfx === 'BEAM') {
-      this._playSfx('beam', { vol: 0.78 });
-      this._playSfx('hit_heavy', { vol: 0.80 });
+      // sfx_beam already fires on playCast — play clean heavy impact only (no double-beam!)
+      this._playSfx('hit_heavy', { vol: 0.86, jitter: 0.05, side });
     } else if (typeMult >= 1.5 || crit) {
-      this._playSfx('hit_heavy', { vol: 0.92, jitter: 0.05 });
+      this._playSfx('hit_heavy', { vol: 0.92, jitter: 0.05, side });
     } else {
-      this._playSfx('hit_light', { vol: 0.85, jitter: 0.08 });
+      this._playSfx('hit_light', { vol: 0.85, jitter: 0.08, side });
     }
 
     if (crit) {
-      setTimeout(() => this._playSfx('crit', { vol: 0.92 }), 35);
+      setTimeout(() => this._playSfx('crit', { vol: 0.92, side }), 35);
     } else if (typeMult > 1) {
-      setTimeout(() => this._playSfx('super_eff', { vol: 0.88 }), 55);
+      setTimeout(() => this._playSfx('super_eff', { vol: 0.88, side }), 55);
     }
   }
 
-  playShield() {
-    this._playSfx('guard_shield', { vol: 0.85 });
+  playShield(side = null) {
+    this._playSfx('guard_shield', { vol: 0.85, side });
   }
 
-  playBuff() {
-    this._playSfx('buff_heal', { vol: 0.82 });
+  playBuff(side = null) {
+    this._playSfx('buff_heal', { vol: 0.82, side });
   }
 
-  playSynergy() {
+  playSynergy(side = null) {
     if (this.muted) return;
     this.duckBgm(0.58, 0.45, 0.30);
-    this._playSfx('synergy', { vol: 0.90 });
+    this._playSfx('synergy', { vol: 0.90, side });
   }
 
-  playDebuff() {
-    this._playSfx('debuff_glitch', { vol: 0.85 });
+  playDebuff(side = null) {
+    this._playSfx('debuff_glitch', { vol: 0.85, side });
   }
 
-  playKo() {
+  playKo(side = null) {
     this.duckBgm(0.32, 0.75, 0.45);
-    this._playSfx('ko', { vol: 1.0 });
+    this._playSfx('ko', { vol: 1.0, side });
   }
 
   playVictory(won = true) {

@@ -1,0 +1,681 @@
+import { TYPES, STATUSES, getTypeMultiplier } from '../data/types.js';
+import { AGENT_MAP } from '../data/agents.js';
+import {
+  GUARD_ACTION,
+  canUseAction,
+  getEffectiveSkillCost,
+  getStat,
+  getAliveBench
+} from '../engine/battleEngine.js';
+import { audio } from '../audio/synthAudio.js';
+import { escapeHtml, getThumbUrl, renderThumbImg } from './appStore.js';
+
+const MAX_LOG_ENTRIES = 60;
+
+export class BattleHudView {
+  constructor(store, arena) {
+    this.store = store;
+    this.arena = arena;
+
+    this._hudCache = {
+      playerHud: null,
+      enemyHud: null
+    };
+    this._cutinTimer = null;
+    this._synergyBannerTimer = null;
+    this._achievementToastQueue = [];
+    this._achievementToastActive = false;
+    this._achToastTimer = null;
+  }
+
+  resetHudCache() {
+    this._hudCache.playerHud = null;
+    this._hudCache.enemyHud = null;
+  }
+
+  // ==================== MODE STATUS BAR (WITH PLAYER + ENEMY SYNERGIES) ====================
+  renderModeStatusBar() {
+    const bar = document.getElementById('modeStatusBar');
+    if (!bar) return;
+    const m = this.store.mode;
+
+    if (m === 'multi') {
+      bar.classList.remove('hidden');
+      bar.innerHTML = `
+        <span>🔵 1P <strong>${this.store.multiScore.p1}</strong> : <strong>${this.store.multiScore.p2}</strong> 🔴 2P</span>
+        <button type="button" class="score-reset-btn" id="btnReset2PScore" title="전적 초기화">↺</button>
+      `;
+      document.getElementById('btnReset2PScore')?.addEventListener('click', () => {
+        audio.playClick();
+        this.store.multiScore = { p1: 0, p2: 0 };
+        this.renderModeStatusBar();
+      });
+    } else if (m === 'tournament') {
+      bar.classList.remove('hidden');
+      const r = this.store.tourney.round + 1;
+      const buffs = [];
+      if (this.store.tourney.maxHpBonusPct > 0) buffs.push(`💚HP+${this.store.tourney.maxHpBonusPct}%`);
+      if (this.store.tourney.atkBonusPct > 0) buffs.push(`⚔️+${this.store.tourney.atkBonusPct}%`);
+      if (this.store.tourney.nextShield) buffs.push('🛡️실드');
+      const buffTxt = buffs.length ? ` · ${buffs.join(' ')}` : '';
+      bar.innerHTML = `<span>🏆 ROUND ${r} / 5 ${r === 5 ? '· 👑 FINAL BOSS' : ''}${buffTxt}</span>`;
+    } else if (m === 'team3v3') {
+      bar.classList.remove('hidden');
+      const pSyns = this.store.battleState?.synergies?.player || [];
+      const eSyns = this.store.battleState?.synergies?.enemy || [];
+      const pPills = pSyns.map((s) =>
+        `<span class="mode-syn-pill syn-player" style="--syn-col:${s.color};border-color:${s.color}88;background:${s.color}22;color:${s.glow};" title="아군 시너지: ${escapeHtml(s.effectText)}">🔵 ${s.icon} ${escapeHtml(s.name)}</span>`
+      ).join('');
+      const ePills = eSyns.map((s) =>
+        `<span class="mode-syn-pill syn-enemy" style="--syn-col:${s.color};border-color:#fb718588;background:rgba(244,63,94,0.18);color:#fecdd3;" title="적군 시너지: ${escapeHtml(s.effectText)}">🔴 ${s.icon} ${escapeHtml(s.name)}</span>`
+      ).join('');
+      bar.innerHTML = `<span>🔥 3 vs 3 팀 배틀 (상성 1.5x / 0.7x)</span>${pPills}${ePills}`;
+    } else {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+    }
+  }
+
+  // ==================== FIGHTER HUD (DIFF / IN-PLACE PATCHING) ====================
+  renderHud() {
+    const state = this.store.battleState;
+    if (!state) return;
+    const isMulti = this.store.mode === 'multi';
+    const turnBadge = document.getElementById('turnBadge');
+    if (turnBadge) {
+      const nextTurnTxt = `TURN ${String(state.turn).padStart(2, '0')}`;
+      if (turnBadge.textContent !== nextTurnTxt) turnBadge.textContent = nextTurnTxt;
+    }
+
+    const p = state.fighters.player;
+    const e = state.fighters.enemy;
+    const pMorning = state.turn === 1 && p.agent.passive.id === 'morning_brief';
+    const eMorning = state.turn === 1 && e.agent.passive.id === 'morning_brief';
+    const pSpd = getStat(p, 'spd');
+    const eSpd = getStat(e, 'spd');
+    const pFaster = pMorning ? !eMorning : eMorning ? false : pSpd > eSpd;
+    const eFaster = eMorning ? !pMorning : pMorning ? false : eSpd > pSpd;
+
+    this._patchFighterHud(
+      'playerHud',
+      p,
+      isMulti ? '🔵 1P' : '내 에이전트',
+      isMulti && this.store.activeSide === 'player' && !state.winner,
+      pFaster
+    );
+    this._patchFighterHud(
+      'enemyHud',
+      e,
+      isMulti ? '🔴 2P' : (this.store.mode === 'tournament' && this.store.tourney.round === 4 ? '👑 FINAL BOSS' : '상대 AI'),
+      isMulti && this.store.activeSide === 'enemy' && !state.winner,
+      eFaster
+    );
+  }
+
+  _patchFighterHud(elId, f, sideLabel, isActiveTurn = false, isFaster = false) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const state = this.store.battleState;
+    const t = TYPES[f.agent.type];
+    const hpPct = Math.max(0, Math.min(100, (f.hp / Math.max(1, f.maxHp)) * 100));
+    const tkPct = Math.max(0, Math.min(100, (f.tk / Math.max(1, f.maxTk)) * 100));
+    const hpColor = hpPct > 50 ? 'var(--hp-green)' : hpPct > 25 ? 'var(--hp-yellow)' : 'var(--hp-red)';
+
+    el.classList.toggle('active-turn', isActiveTurn);
+    el.classList.toggle('acting-now', this.store.actingSide === f.side);
+
+    let cache = this._hudCache[elId];
+    const isTeam3v3 = Boolean(state?.isTeam3v3);
+    const needsRebuild = !cache || cache.agentId !== f.agent.id || cache.isTeam3v3 !== isTeam3v3 || !el.contains(cache.hpFill);
+
+    if (needsRebuild) {
+      const teamBallsShell = isTeam3v3
+        ? `<div class="team-balls">${state.teams[f.side].map((m) =>
+            `<span class="tball ${f.side === 'enemy' ? 'ai' : ''} ${m.hp <= 0 ? 'fainted' : ''}" title="${escapeHtml(m.agent.name)} (${m.hp}/${m.maxHp})"></span>`
+          ).join('')}</div>`
+        : '';
+
+      el.innerHTML = `
+        <div class="hud-head">
+          ${renderThumbImg(f.agent, 'hud-portrait')}
+          <div style="min-width:0;flex:1;">
+            <div class="hud-name-row">
+              <span class="hud-name">${escapeHtml(f.agent.name)}</span>
+              <span class="hud-type" style="background:${t.color}28;color:${t.color};">${t.icon} ${t.name}</span>
+              <span class="hud-spd" title="현재 스피드 (높을수록 선공)"></span>
+              <span class="active-turn-tag hidden">▶ YOUR TURN</span>
+              ${teamBallsShell}
+            </div>
+            <div class="hud-side"></div>
+          </div>
+        </div>
+        <div class="bar-wrap">
+          <div class="bar-label"><span>HP</span><span class="hud-hp-text"></span></div>
+          <div class="bar-track">
+            <div class="bar-trail" data-hp-pct="${hpPct}" style="width:${hpPct}%;"></div>
+            <div class="bar-fill hud-hp-fill" style="width:${hpPct}%;background:${hpColor};"></div>
+          </div>
+        </div>
+        <div class="bar-wrap">
+          <div class="bar-label"><span style="color:#7dd3fc;">TK (토큰)</span><span class="hud-tk-text" style="color:#7dd3fc;"></span></div>
+          <div class="bar-track tk">
+            <div class="bar-fill tk hud-tk-fill" style="width:${tkPct}%;"></div>
+          </div>
+        </div>
+        <div class="status-row"></div>
+      `;
+
+      cache = {
+        agentId: f.agent.id,
+        isTeam3v3,
+        spdEl: el.querySelector('.hud-spd'),
+        turnTagEl: el.querySelector('.active-turn-tag'),
+        sideEl: el.querySelector('.hud-side'),
+        hpTextEl: el.querySelector('.hud-hp-text'),
+        hpTrailEl: el.querySelector('.bar-trail'),
+        hpFillEl: el.querySelector('.hud-hp-fill'),
+        tkTextEl: el.querySelector('.hud-tk-text'),
+        tkFillEl: el.querySelector('.hud-tk-fill'),
+        statusRowEl: el.querySelector('.status-row'),
+        ballEls: isTeam3v3 ? Array.from(el.querySelectorAll('.team-balls .tball')) : [],
+        lastBadgesHtml: ''
+      };
+      this._hudCache[elId] = cache;
+    }
+
+    // Patch dynamic fields cleanly in place
+    const curSpd = getStat(f, 'spd');
+    const spdStateCls = curSpd > f.baseSpd ? 'buffed' : curSpd < f.baseSpd ? 'debuffed' : '';
+    const spdArrow = curSpd > f.baseSpd ? ' ↑' : curSpd < f.baseSpd ? ' ↓' : '';
+    const nextSpdClass = `hud-spd ${isFaster ? 'faster' : ''} ${spdStateCls}`.trim();
+    const nextSpdText = `${isFaster ? '⚡선공 ' : ''}SPD ${curSpd}${spdArrow}`;
+    if (cache.spdEl.className !== nextSpdClass) cache.spdEl.className = nextSpdClass;
+    if (cache.spdEl.textContent !== nextSpdText) cache.spdEl.textContent = nextSpdText;
+
+    const nextTurnTagClass = isActiveTurn
+      ? `active-turn-tag ${f.side === 'player' ? 'p1' : 'p2'}`
+      : 'active-turn-tag hidden';
+    if (cache.turnTagEl.className !== nextTurnTagClass) cache.turnTagEl.className = nextTurnTagClass;
+
+    const nextSideText = `${sideLabel} · 패시브: ${f.agent.passive.name}`;
+    if (cache.sideEl.textContent !== nextSideText) cache.sideEl.textContent = nextSideText;
+
+    const nextHpText = `${f.hp} / ${f.maxHp}`;
+    if (cache.hpTextEl.textContent !== nextHpText) cache.hpTextEl.textContent = nextHpText;
+    cache.hpFillEl.style.width = `${hpPct}%`;
+    cache.hpFillEl.style.background = hpColor;
+
+    const prevHpPct = Number(cache.hpTrailEl.dataset.hpPct);
+    if (!Number.isFinite(prevHpPct) || Math.abs(prevHpPct - hpPct) > 0.01) {
+      cache.hpTrailEl.dataset.hpPct = String(hpPct);
+      requestAnimationFrame(() => {
+        if (cache.hpTrailEl) cache.hpTrailEl.style.width = `${hpPct}%`;
+      });
+    }
+
+    const nextTkText = `${f.tk} / ${f.maxTk}`;
+    if (cache.tkTextEl.textContent !== nextTkText) cache.tkTextEl.textContent = nextTkText;
+    cache.tkFillEl.style.width = `${tkPct}%`;
+
+    // Patch bench pips in place
+    if (isTeam3v3 && cache.ballEls.length > 0) {
+      const team = state.teams[f.side];
+      team.forEach((m, idx) => {
+        const ball = cache.ballEls[idx];
+        if (!ball) return;
+        ball.classList.toggle('fainted', m.hp <= 0);
+        const title = `${m.agent.name} (${m.hp}/${m.maxHp})`;
+        if (ball.title !== title) ball.title = title;
+      });
+    }
+
+    // Patch status & stat-buff chips only when changed
+    const badges = [];
+    if (f.approval) badges.push('<span class="st-badge" style="color:#38bdf8;border-color:#38bdf8;">🛡️ 승인 대기</span>');
+    if (f.guarding) badges.push('<span class="st-badge" style="color:#67e8f9;border-color:#00f0ff;">🛡️ 방어 태세</span>');
+    if (f.debuff) {
+      const st = STATUSES[f.debuff.id];
+      badges.push(`<span class="st-badge" style="color:${st.color};border-color:${st.color};">${st.icon} ${st.name} (${f.debuff.turns}턴)</span>`);
+    }
+    if (f.nextBoost > 1) badges.push('<span class="st-badge" style="color:#fde047;">⚡ 화력 충전</span>');
+    if (f.devinAtkBonus > 0) badges.push(`<span class="st-badge" style="color:#fb923c;">ATK +${f.devinAtkBonus}%</span>`);
+    for (const stat of ['atk', 'def', 'spd']) {
+      const base = stat === 'atk' ? f.baseAtk : stat === 'def' ? f.baseDef : f.baseSpd;
+      const cur = getStat(f, stat);
+      if (cur > base) badges.push(`<span class="st-badge" style="color:#4ade80;">${stat.toUpperCase()} ↑</span>`);
+      else if (cur < base) badges.push(`<span class="st-badge" style="color:#f87171;">${stat.toUpperCase()} ↓</span>`);
+    }
+    const badgesHtml = badges.join('');
+    if (cache.lastBadgesHtml !== badgesHtml) {
+      cache.lastBadgesHtml = badgesHtml;
+      cache.statusRowEl.innerHTML = badgesHtml;
+    }
+  }
+
+  // ==================== COMMAND DOCK ====================
+  renderCommands(onAction) {
+    const state = this.store.battleState;
+    if (!state) return;
+    const isMulti = this.store.mode === 'multi';
+    const side = isMulti ? this.store.activeSide : 'player';
+    const oppSide = side === 'player' ? 'enemy' : 'player';
+    const p = state.fighters[side];
+    const e = state.fighters[oppSide];
+    const dock = document.getElementById('commandDock');
+    const banner = document.getElementById('dockTurnBanner');
+    const grid = document.getElementById('skillGrid');
+    const tooltip = document.getElementById('skillTooltip');
+
+    if (dock) {
+      dock.classList.toggle('dock-p1', side === 'player');
+      dock.classList.toggle('dock-p2', side === 'enemy');
+    }
+
+    if (banner) {
+      if (isMulti) {
+        banner.classList.remove('hidden');
+        banner.className = `dock-turn-banner ${side === 'player' ? 'p1' : 'p2'}`;
+        banner.innerHTML = `
+          <span>${side === 'player' ? '🔵 1P TURN' : '🔴 2P TURN'} · ${escapeHtml(p.agent.name)}</span>
+          <span>보유 토큰: ${p.tk} / ${p.maxTk} TK</span>
+        `;
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    const isP2Turn = isMulti && side === 'enemy';
+    const keyCaps = isP2Turn ? ['U', 'I', 'O', 'P'] : ['1', '2', '3', '4'];
+    const guardCap = isP2Turn ? '[' : '5';
+
+    if (tooltip) {
+      tooltip.textContent = isP2Turn
+        ? '🔴 2P 차례: 스킬에 마우스를 올리거나 키보드 U·I·O·P·[ 로 즉시 사용할 수 있습니다.'
+        : '스킬에 마우스를 올리거나 키보드 1~5로 즉시 사용할 수 있습니다.';
+    }
+
+    if (grid) {
+      grid.innerHTML = p.agent.skills.map((s, idx) => {
+        const check = canUseAction(p, s);
+        const cost = getEffectiveSkillCost(p, s);
+        const effectiveCopySkill = s.kind === 'copy' ? e.lastAttackSkill : null;
+        const effType = effectiveCopySkill ? effectiveCopySkill.type : s.type;
+        const st = TYPES[effType] || TYPES[p.agent.type];
+        const mult = (s.kind === 'attack' || s.kind === 'copy')
+          ? getTypeMultiplier(effType, e.agent.type, state.isTeam3v3)
+          : 1.0;
+        const isStab = (s.kind === 'attack' || s.kind === 'copy') && effType === p.agent.type;
+        const effHtml = mult > 1
+          ? `<span class="eff-badge eff-super">${mult}x 굉장!</span>`
+          : mult < 1
+            ? `<span class="eff-badge eff-weak">${mult}x 별로</span>`
+            : isStab
+              ? '<span class="eff-badge eff-stab">자속 1.15x</span>'
+              : '';
+        const prioTag = (s.priority || 0) >= 1
+          ? `<span class="eff-badge eff-prio">${isMulti ? '🎯 치명+15%' : `⚡ 선제 +${s.priority}`}</span>`
+          : '';
+        const powText = s.kind === 'support'
+          ? '보조/버프'
+          : s.kind === 'copy'
+            ? (effectiveCopySkill ? `복제: ${escapeHtml(effectiveCopySkill.name.replace(/^\[복제\]\s*/, ''))}` : '복제 · 위력 65')
+            : `위력 ${s.power}${s.hits ? '×' + s.hits : ''}`;
+        const ultReady = check.ok && s.intensity === 'ultimate' ? ' ult-ready' : '';
+        return `
+          <button type="button" class="skill-btn${ultReady}" data-idx="${idx}" data-color="${st.color}" style="border-left-color:${st.color};" ${check.ok ? '' : 'disabled'}>
+            <div class="sb-top">
+              <span class="sb-name">${st.icon} ${escapeHtml(s.name)} <kbd class="kbd-hint">${keyCaps[idx]}</kbd></span>
+              <span class="sb-cost ${cost === 0 ? 'free' : ''}">${cost === 0 ? '0 TK' : cost + ' TK'}</span>
+            </div>
+            <div class="sb-meta">
+              <span>${powText}</span>
+              ${effHtml}
+              ${prioTag}
+              ${!check.ok ? `<span style="color:#fca5a5;font-weight:700;">${escapeHtml(check.reason)}</span>` : ''}
+            </div>
+            <div class="sb-mobile-desc">${escapeHtml(s.desc)}</div>
+          </button>
+        `;
+      }).join('');
+
+      grid.querySelectorAll('.skill-btn').forEach((btn) => {
+        const skill = p.agent.skills[Number(btn.dataset.idx)];
+        btn.addEventListener('mouseenter', () => {
+          if (tooltip) tooltip.textContent = `[${skill.name}] ${skill.desc}`;
+        });
+        btn.addEventListener('click', () => {
+          if (this.store.busy) return;
+          onAction?.(skill);
+        });
+      });
+    }
+
+    const guardCheck = canUseAction(p, GUARD_ACTION);
+    const guardBtn = document.getElementById('btnGuard');
+    if (guardBtn) {
+      guardBtn.disabled = !guardCheck.ok;
+      const guardTitle = guardBtn.querySelector('.guard-title');
+      const guardSub = guardBtn.querySelector('.guard-sub');
+      if (guardTitle) guardTitle.innerHTML = `🛡️ 방어 &amp; 충전 <kbd class="kbd-hint">${guardCap}</kbd>`;
+      if (guardSub) guardSub.textContent = isMulti ? '다음 피격 -40% · +25 TK' : '선제 +2 · 피해 -40% · +25 TK';
+      guardBtn.onmouseenter = () => {
+        if (tooltip) tooltip.textContent = guardCheck.ok ? GUARD_ACTION.desc : `사용 불가: ${guardCheck.reason}`;
+      };
+    }
+
+    if (this.store.mode === 'team3v3') {
+      const swBtn = document.getElementById('btnSwitch');
+      if (swBtn) {
+        const benchCount = getAliveBench(state, 'player').length;
+        swBtn.disabled = benchCount === 0;
+        const sub = swBtn.querySelector('.guard-sub');
+        if (sub) sub.textContent = `벤치 ${benchCount}체 대기`;
+      }
+    }
+  }
+
+  setDockLocked(locked) {
+    document.getElementById('commandDock')?.classList.toggle('locked', locked);
+  }
+
+  setCaption(msg) {
+    const el = document.getElementById('captionBar');
+    if (el) el.textContent = msg;
+  }
+
+  // ==================== BATTLE LOG (APPEND/PREPEND NODE, CAPPED AT 60) ====================
+  clearLogs() {
+    this.store.logs = [];
+    const el = document.getElementById('battleLog');
+    if (el) {
+      el.innerHTML = '';
+      el.classList.add('hidden');
+    }
+    document.getElementById('btnLogToggle')?.classList.remove('active');
+  }
+
+  addLog(msg) {
+    const turnTag = this.store.battleState ? `[T${this.store.battleState.turn}] ` : '';
+    const line = `${turnTag}${msg}`;
+    this.store.logs.unshift(line);
+    if (this.store.logs.length > MAX_LOG_ENTRIES) {
+      this.store.logs.length = MAX_LOG_ENTRIES;
+    }
+
+    const el = document.getElementById('battleLog');
+    if (!el) return;
+    const entry = document.createElement('div');
+    entry.className = 'log-entry';
+    entry.textContent = line;
+    el.prepend(entry);
+    while (el.childElementCount > MAX_LOG_ENTRIES) {
+      el.lastElementChild?.remove();
+    }
+  }
+
+  // ==================== ACTION CALLOUT & LAST-ACTION STRIP ====================
+  showActionCallout(side, orderText, agent, action) {
+    this.store.actingSide = side;
+    this.store.calloutResults = [];
+    const el = document.getElementById('actionCallout');
+    if (!el) return;
+    const isEnemy = side === 'enemy';
+    const sideTag = this.store.mode === 'multi'
+      ? (isEnemy ? '🔴 2P' : '🔵 1P')
+      : (isEnemy ? '🔴 상대' : '🔵 내 팀');
+    const stIcon = action.kind === 'guard'
+      ? '🛡️'
+      : action.kind === 'switch'
+        ? '🔄'
+        : (TYPES[action.type]?.icon || TYPES[agent.type]?.icon || '⚡');
+
+    el.className = `action-callout ${isEnemy ? 'side-enemy' : 'side-player'}`;
+    const acOrder = document.getElementById('acOrder');
+    const acActor = document.getElementById('acActor');
+    const acSkill = document.getElementById('acSkill');
+    const acResult = document.getElementById('acResult');
+    if (acOrder) acOrder.textContent = orderText;
+    if (acActor) acActor.textContent = `${sideTag} ${agent.name}`;
+    if (acSkill) acSkill.textContent = `${stIcon} 【${action.name}】`;
+    if (acResult) {
+      acResult.textContent = action.kind === 'switch'
+        ? '벤치 에이전트 투입 중...'
+        : action.kind === 'guard'
+          ? '방어 태세 전개 중...'
+          : '스킬 시전 중...';
+    }
+
+    document.getElementById('captionBar')?.classList.add('hidden');
+    document.getElementById('lastActionStrip')?.classList.add('hidden');
+    el.classList.remove('hidden');
+    this.renderHud();
+  }
+
+  updateActionCalloutSkill(agent, skill) {
+    const acSkillEl = document.getElementById('acSkill');
+    if (acSkillEl && skill?.name) {
+      const stIcon = TYPES[skill.type]?.icon || TYPES[agent?.type]?.icon || '⚡';
+      acSkillEl.textContent = `${stIcon} 【${skill.name}】`;
+    }
+  }
+
+  appendActionCalloutResult(part) {
+    if (!part) return;
+    if (!this.store.calloutResults.includes(part)) this.store.calloutResults.push(part);
+    const el = document.getElementById('acResult');
+    if (el) el.textContent = this.store.calloutResults.slice(0, 3).join(' · ');
+  }
+
+  hideActionCallout() {
+    this.store.actingSide = null;
+    document.getElementById('actionCallout')?.classList.add('hidden');
+    document.getElementById('captionBar')?.classList.remove('hidden');
+    const strip = document.getElementById('lastActionStrip');
+    if (strip && strip.innerHTML.trim()) strip.classList.remove('hidden');
+    document.getElementById('playerHud')?.classList.remove('acting-now');
+    document.getElementById('enemyHud')?.classList.remove('acting-now');
+  }
+
+  setLastActionSummary(html) {
+    const el = document.getElementById('lastActionStrip');
+    if (!el) return;
+    if (!html) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+    } else {
+      el.innerHTML = html;
+      el.classList.remove('hidden');
+    }
+  }
+
+  formatActionSummaryChip(side, agentName, act, evs) {
+    const dot = side === 'enemy' ? '🔴' : '🔵';
+    const dmgEv = evs.find(e => e.type === 'DAMAGE');
+    const swEv = evs.find(e => e.type === 'SWITCH');
+    const missEv = evs.find(e => e.type === 'MISS');
+    const brkEv = evs.find(e => e.type === 'SHIELD_BREAK');
+    const healEv = evs.find(e => e.type === 'HEAL');
+    let outcome = '';
+    if (swEv) outcome = `→ ${escapeHtml(swEv.agent.name)}`;
+    else if (dmgEv) outcome = `(-${dmgEv.totalDamage}${dmgEv.typeMult > 1 ? ' 굉장!' : dmgEv.typeMult < 1 ? ' 별로' : ''})`;
+    else if (brkEv) outcome = '(방어막 차단)';
+    else if (missEv) outcome = '(빗나감)';
+    else if (act.kind === 'guard') outcome = '(방어 +25TK)';
+    else if (healEv) outcome = `(+${healEv.amount}HP)`;
+    else outcome = '(보조)';
+    return `${dot} <strong>${escapeHtml(agentName)}</strong> 【${escapeHtml(act.name)}】 ${outcome}`;
+  }
+
+  // ==================== FLOATING FX POPUPS, CUT-IN, BANNERS, TOASTS ====================
+  clearFxOverlay() {
+    const overlay = document.getElementById('fxOverlay');
+    if (overlay) overlay.innerHTML = '';
+  }
+
+  _getSafePopupBounds() {
+    const w = window.innerWidth || 1280;
+    const h = window.innerHeight || 800;
+    const topBar = document.querySelector('#battleScreen .battle-top');
+    const dock = document.getElementById('commandDock');
+    const topRect = topBar ? topBar.getBoundingClientRect() : null;
+    const dockRect = dock ? dock.getBoundingClientRect() : null;
+
+    const minY = Math.max(110, Math.min(h * 0.45, (topRect?.bottom || 120) + 18));
+    const maxY = Math.max(minY + 48, Math.min(h - 160, (dockRect?.top || (h - 190)) - 22));
+    return { w, h, minY, maxY };
+  }
+
+  spawnQuoteBubble(side, quote) {
+    if (!this.store.battleState) return;
+    const overlay = document.getElementById('fxOverlay');
+    if (!overlay) return;
+    const pt = this.arena.projectToScreen(side, 'top');
+    const { w, minY, maxY } = this._getSafePopupBounds();
+    const div = document.createElement('div');
+    div.className = 'quote-bubble';
+    const padX = Math.min(150, Math.max(96, w * 0.28));
+    const safeMinY = Math.max(minY + 56, w <= 860 ? 270 : 210);
+    const clampedX = Math.max(padX, Math.min(w - padX, pt.x));
+    const clampedY = Math.max(safeMinY, Math.min(maxY, pt.y - 14));
+    div.style.left = `${clampedX}px`;
+    div.style.top = `${clampedY}px`;
+    div.textContent = `“${quote}”`;
+    overlay.appendChild(div);
+    setTimeout(() => div.remove(), 1700);
+  }
+
+  spawnPopup(side, text, cls = 'normal', subText = '') {
+    if (!this.store.battleState) return;
+    const overlay = document.getElementById('fxOverlay');
+    if (!overlay) return;
+    const pt = this.arena.projectToScreen(side, 'top');
+    const { w, minY, maxY } = this._getSafePopupBounds();
+    const div = document.createElement('div');
+    div.className = `dmg-popup ${cls}`;
+    const clampedX = Math.max(70, Math.min(w - 70, pt.x + (Math.random() - 0.5) * 24));
+    const clampedY = Math.max(minY, Math.min(maxY, pt.y));
+    div.style.left = `${clampedX}px`;
+    div.style.top = `${clampedY}px`;
+    div.innerHTML = `${escapeHtml(text)}${subText ? `<span class="sub-tag">${escapeHtml(subText)}</span>` : ''}`;
+    overlay.appendChild(div);
+    setTimeout(() => div.remove(), 1100);
+  }
+
+  clearCutin() {
+    if (this._cutinTimer) {
+      clearTimeout(this._cutinTimer);
+      this._cutinTimer = null;
+    }
+    document.getElementById('ultCutin')?.classList.add('hidden');
+  }
+
+  showUltimateCutin(agent, skillName) {
+    this.clearCutin();
+    const el = document.getElementById('ultCutin');
+    if (!el || !agent) return;
+    const portrait = document.getElementById('cutinPortrait');
+    if (portrait) {
+      portrait.onerror = () => {
+        portrait.onerror = null;
+        portrait.src = agent.img;
+      };
+      portrait.src = getThumbUrl(agent);
+      portrait.alt = agent.name;
+    }
+    const agentEl = document.getElementById('cutinAgent');
+    const skillEl = document.getElementById('cutinSkill');
+    if (agentEl) agentEl.textContent = `${agent.name} (${agent.en}) — ULTIMATE`;
+    if (skillEl) skillEl.textContent = skillName;
+    el.classList.remove('hidden');
+    const stripe = el.querySelector('.cutin-stripe');
+    const durMs = Math.max(680, Math.round(900 / this.store.speedMult));
+    if (stripe) {
+      stripe.style.animation = 'none';
+      stripe.offsetHeight;
+      stripe.style.animation = `cutinSlide ${durMs}ms cubic-bezier(0.22, 1, 0.36, 1) forwards`;
+    }
+    this._cutinTimer = setTimeout(() => {
+      el.classList.add('hidden');
+      this._cutinTimer = null;
+    }, durMs + 20);
+  }
+
+  clearSynergyBanner() {
+    if (this._synergyBannerTimer) {
+      clearTimeout(this._synergyBannerTimer);
+      this._synergyBannerTimer = null;
+    }
+    document.getElementById('synergyBanner')?.classList.add('hidden');
+  }
+
+  showSynergyBanner(side, synergy, matchedIds = []) {
+    this.clearSynergyBanner();
+    const banner = document.getElementById('synergyBanner');
+    const card = document.getElementById('synBannerCard');
+    const sideEl = document.getElementById('synBannerSide');
+    const titleEl = document.getElementById('synBannerTitle');
+    const descEl = document.getElementById('synBannerDesc');
+    const membersEl = document.getElementById('synBannerMembers');
+    if (!banner || !card || !synergy) return;
+
+    const isEnemy = side === 'enemy';
+    card.className = `syn-banner-card ${isEnemy ? 'side-enemy' : 'side-player'}`;
+    card.style.setProperty('--syn-col', synergy.color || '#00f0ff');
+    if (sideEl) sideEl.textContent = isEnemy ? '🔴 ENEMY TEAM SYNERGY' : '🔵 PLAYER TEAM SYNERGY';
+    if (titleEl) titleEl.textContent = `${synergy.icon} ${synergy.name}`;
+    if (descEl) descEl.textContent = synergy.effectText || '';
+    if (membersEl) {
+      membersEl.innerHTML = (matchedIds || [])
+        .map(id => AGENT_MAP[id])
+        .filter(Boolean)
+        .map(a => `<span class="syn-member-pill">${renderThumbImg(a)}<span>${escapeHtml(a.name)}</span></span>`)
+        .join('');
+    }
+
+    banner.classList.remove('hidden');
+    const sp = this.store.speedMult || 1;
+    const durMs = Math.max(950, Math.round(1350 / sp));
+    this._synergyBannerTimer = setTimeout(() => {
+      banner.classList.add('hidden');
+      this._synergyBannerTimer = null;
+    }, durMs);
+  }
+
+  enqueueAchievementToasts(newlyUnlocked) {
+    if (!Array.isArray(newlyUnlocked) || newlyUnlocked.length === 0) return;
+    this._achievementToastQueue.push(...newlyUnlocked);
+    if (!this._achievementToastActive) {
+      this._drainAchievementToastQueue();
+    }
+  }
+
+  _drainAchievementToastQueue() {
+    if (this._achievementToastQueue.length === 0) {
+      this._achievementToastActive = false;
+      return;
+    }
+    this._achievementToastActive = true;
+    const ach = this._achievementToastQueue.shift();
+    const toast = document.getElementById('achievementToast');
+    const iconEl = document.getElementById('achToastIcon');
+    const titleEl = document.getElementById('achToastTitle');
+    const descEl = document.getElementById('achToastDesc');
+    if (!toast) {
+      this._achievementToastActive = false;
+      return;
+    }
+    if (iconEl) iconEl.textContent = ach.icon || '🏆';
+    if (titleEl) titleEl.textContent = ach.name || '';
+    if (descEl) descEl.textContent = ach.desc || '';
+    toast.classList.remove('hidden');
+
+    if (this._achToastTimer) clearTimeout(this._achToastTimer);
+    this._achToastTimer = setTimeout(() => {
+      toast.classList.add('hidden');
+      this._achToastTimer = setTimeout(() => {
+        this._achToastTimer = null;
+        this._drainAchievementToastQueue();
+      }, 220);
+    }, 2600);
+  }
+}

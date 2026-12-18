@@ -7,7 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>AGENT ARENA v3.0 — 20종 AI 에이전트 3D 배틀</title>
+  <title>AGENT ARENA v3.5 — 20종 AI 에이전트 3D 배틀</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230a1022'/><text x='32' y='35' dominant-baseline='middle' text-anchor='middle' font-size='40'>⚡</text></svg>" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -15,6 +16,7 @@
   <div id="app">
     <!-- Persistent Fullscreen 3D Canvas -->
     <canvas id="arenaCanvas"></canvas>
+    <div id="webglFallbackNotice" class="webgl-fallback-notice hidden" role="status">⚠️ WebGL을 사용할 수 없어 2D 전술 모드로 실행 중입니다.</div>
 
     <!-- Floating Damage / Quote Bubbles Layer -->
     <div id="fxOverlay"></div>
@@ -54,7 +56,7 @@
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v3.0</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v3.5</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
@@ -146,9 +148,9 @@
 
           <div class="matchup-box">
             <div class="matchup-row" id="matchupSingleRow">
-              <div class="match-slot" id="slotPlayer"></div>
+              <button type="button" class="match-slot" id="slotPlayer"></button>
               <div class="vs-badge">VS</div>
-              <div class="match-slot" id="slotEnemy"></div>
+              <button type="button" class="match-slot" id="slotEnemy"></button>
             </div>
 
             <!-- 3vs3 Team Preview Row -->
@@ -360,12 +362,13 @@
           <div class="mixer-label"><span>전투·UI 효과음 (SFX)</span><span id="sfxVolVal">80%</span></div>
           <input type="range" id="sfxVolSlider" class="cyber-slider" min="0" max="100" value="80" aria-label="효과음 볼륨" />
         </div>
-        <div class="track-preview-title">사운드트랙 미리듣기 (자체 합성 24종 WAV 내장)</div>
+        <div class="track-preview-title">사운드트랙 미리듣기 (자체 합성 25종 WAV 내장)</div>
         <div class="track-preview-grid" id="trackPreviewGrid">
           <button class="mini-btn" data-track="lobby">🌌 로비 테마</button>
           <button class="mini-btn" data-track="battle">⚔️ 결투 테마</button>
           <button class="mini-btn" data-track="pinch">🔥 위기 테마</button>
           <button class="mini-btn" data-track="victory">🏆 승리 팡파르</button>
+          <button class="mini-btn" data-track="defeat">💔 패배 테마</button>
         </div>
       </div>
     </div>
@@ -424,8 +427,13 @@
           <div class="codex-panel hidden" id="codexTabAchievements"></div>
         </div>
         <div class="codex-footer">
-          <span class="codex-save-note">💾 브라우저 localStorage 자동 저장</span>
-          <button type="button" class="util-btn danger" id="btnResetRecords">🗑️ 전적 초기화</button>
+          <span class="codex-save-note" id="codexSaveNote">💾 브라우저 localStorage 자동 저장</span>
+          <div class="codex-footer-actions">
+            <button type="button" class="util-btn" id="btnExportSave">📤 백업</button>
+            <button type="button" class="util-btn" id="btnImportSave">📥 복원</button>
+            <input type="file" id="importSaveFile" accept=".json,application/json" class="hidden" />
+            <button type="button" class="util-btn danger" id="btnResetRecords">🗑️ 전적 초기화</button>
+          </div>
         </div>
       </div>
     </div>

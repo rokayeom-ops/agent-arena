@@ -4,12 +4,46 @@ import { ACHIEVEMENTS, evaluateAchievements } from '../data/achievements.js';
 
 export const SAVE_STORAGE_KEY = 'aa_save_v3';
 
+const LEGACY_TUTORIAL_KEY = 'aa_tutorial_seen';
+const LEGACY_TOURNEY_BEST_KEY = 'aa_tourney_best';
+const LEGACY_MUTED_KEY = 'aa_muted';
+const VALID_DIFFICULTIES = ['easy', 'normal', 'hard'];
+
 export function resolveStorage(storageArg) {
   if (storageArg !== undefined) return storageArg;
   try {
     return typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null;
   } catch {
     return null;
+  }
+}
+
+function safeGetItem(storage, key) {
+  if (!storage) return null;
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetItem(storage, key, value) {
+  if (!storage) return false;
+  try {
+    storage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeRemoveItem(storage, key) {
+  if (!storage) return false;
+  try {
+    storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -48,6 +82,10 @@ export function createDefaultSave() {
   return {
     version: 3,
     updatedAt: null,
+    prefs: {
+      tutorialSeen: false,
+      muted: false
+    },
     stats: {
       totalBattles: 0,
       totalWins: 0,
@@ -57,8 +95,13 @@ export function createDefaultSave() {
       modes: {
         single: { wins: 0, losses: 0 },
         multi: { matches: 0, p1Wins: 0, p2Wins: 0 },
-        tournament: { runs: 0, clears: 0, bestTurns: null },
+        tournament: { runs: 0, clears: 0, bestTurns: null, bestRecord: null },
         team3v3: { wins: 0, losses: 0, zeroDeathWins: 0 }
+      },
+      difficulties: {
+        easy: { wins: 0, losses: 0 },
+        normal: { wins: 0, losses: 0 },
+        hard: { wins: 0, losses: 0 }
       },
       synergiesTriggered,
       totalDamageDealt: 0,
@@ -75,30 +118,40 @@ function toNonNegInt(val, fallback = 0) {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 }
 
-export function loadSave(storageArg) {
+function parseBoolFlag(raw) {
+  if (typeof raw !== 'string') return false;
+  const v = raw.trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes';
+}
+
+function normalizeTourneyBestRecord(rec) {
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
+  const rawTurns = rec.totalTurns !== undefined ? rec.totalTurns : rec.bestTurns;
+  const turns = Number(rawTurns);
+  if (!Number.isFinite(turns) || turns <= 0 || turns >= 999) return null;
+  return {
+    agentId: typeof rec.agentId === 'string' && rec.agentId.trim() ? rec.agentId.trim() : null,
+    agentName: typeof rec.agentName === 'string' && rec.agentName.trim() ? rec.agentName.trim() : null,
+    totalTurns: Math.floor(turns),
+    date: typeof rec.date === 'string' && rec.date.trim() ? rec.date.trim() : null
+  };
+}
+
+function normalizeSaveObject(parsed) {
   const base = createDefaultSave();
-  const storage = resolveStorage(storageArg);
-  if (!storage) return base;
-
-  let raw = null;
-  try {
-    raw = storage.getItem(SAVE_STORAGE_KEY);
-  } catch {
-    return base;
-  }
-  if (!raw || typeof raw !== 'string') return base;
-
-  let parsed = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return base;
-  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return base;
 
   base.updatedAt = typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null;
 
-  const pStats = parsed.stats && typeof parsed.stats === 'object' ? parsed.stats : {};
+  const pPrefs = parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs)
+    ? parsed.prefs
+    : {};
+  base.prefs.tutorialSeen = Boolean(pPrefs.tutorialSeen);
+  base.prefs.muted = Boolean(pPrefs.muted);
+
+  const pStats = parsed.stats && typeof parsed.stats === 'object' && !Array.isArray(parsed.stats)
+    ? parsed.stats
+    : {};
   base.stats.totalBattles = toNonNegInt(pStats.totalBattles);
   base.stats.totalWins = toNonNegInt(pStats.totalWins);
   base.stats.totalLosses = toNonNegInt(pStats.totalLosses);
@@ -108,7 +161,9 @@ export function loadSave(storageArg) {
   base.stats.maxSingleHit = toNonNegInt(pStats.maxSingleHit);
   base.stats.totalCrits = toNonNegInt(pStats.totalCrits);
 
-  const pModes = pStats.modes && typeof pStats.modes === 'object' ? pStats.modes : {};
+  const pModes = pStats.modes && typeof pStats.modes === 'object' && !Array.isArray(pStats.modes)
+    ? pStats.modes
+    : {};
   if (pModes.single && typeof pModes.single === 'object') {
     base.stats.modes.single.wins = toNonNegInt(pModes.single.wins);
     base.stats.modes.single.losses = toNonNegInt(pModes.single.losses);
@@ -122,12 +177,30 @@ export function loadSave(storageArg) {
     base.stats.modes.tournament.runs = toNonNegInt(pModes.tournament.runs);
     base.stats.modes.tournament.clears = toNonNegInt(pModes.tournament.clears);
     const bt = Number(pModes.tournament.bestTurns);
-    base.stats.modes.tournament.bestTurns = Number.isFinite(bt) && bt > 0 ? Math.floor(bt) : null;
+    base.stats.modes.tournament.bestTurns = Number.isFinite(bt) && bt > 0 && bt < 999 ? Math.floor(bt) : null;
+    const normalizedBest = normalizeTourneyBestRecord(pModes.tournament.bestRecord);
+    base.stats.modes.tournament.bestRecord = normalizedBest;
+    if (normalizedBest && (base.stats.modes.tournament.bestTurns === null || normalizedBest.totalTurns < base.stats.modes.tournament.bestTurns)) {
+      base.stats.modes.tournament.bestTurns = normalizedBest.totalTurns;
+    }
   }
   if (pModes.team3v3 && typeof pModes.team3v3 === 'object') {
     base.stats.modes.team3v3.wins = toNonNegInt(pModes.team3v3.wins);
     base.stats.modes.team3v3.losses = toNonNegInt(pModes.team3v3.losses);
     base.stats.modes.team3v3.zeroDeathWins = toNonNegInt(pModes.team3v3.zeroDeathWins);
+  }
+
+  const pDiffs = pStats.difficulties && typeof pStats.difficulties === 'object' && !Array.isArray(pStats.difficulties)
+    ? pStats.difficulties
+    : {};
+  for (const diff of VALID_DIFFICULTIES) {
+    const src = pDiffs[diff];
+    if (src && typeof src === 'object') {
+      base.stats.difficulties[diff] = {
+        wins: toNonNegInt(src.wins),
+        losses: toNonNegInt(src.losses)
+      };
+    }
   }
 
   const pSyns = pStats.synergiesTriggered && typeof pStats.synergiesTriggered === 'object'
@@ -169,36 +242,203 @@ export function loadSave(storageArg) {
   return base;
 }
 
+function migrateLegacyKeys(save, parsed, storage) {
+  if (!storage) return save;
+
+  const hasExplicitTutorial = typeof parsed?.prefs?.tutorialSeen === 'boolean';
+  if (!hasExplicitTutorial) {
+    const legacyTutorial = safeGetItem(storage, LEGACY_TUTORIAL_KEY);
+    if (parseBoolFlag(legacyTutorial)) {
+      save.prefs.tutorialSeen = true;
+    }
+  }
+
+  const hasExplicitMuted = typeof parsed?.prefs?.muted === 'boolean';
+  if (!hasExplicitMuted) {
+    const legacyMuted = safeGetItem(storage, LEGACY_MUTED_KEY);
+    if (parseBoolFlag(legacyMuted)) {
+      save.prefs.muted = true;
+    }
+  }
+
+  const hasExplicitBestRecord =
+    parsed?.stats?.modes?.tournament !== undefined &&
+    Object.prototype.hasOwnProperty.call(parsed.stats.modes.tournament, 'bestRecord');
+  if (!hasExplicitBestRecord) {
+    const legacyTourneyRaw = safeGetItem(storage, LEGACY_TOURNEY_BEST_KEY);
+    if (legacyTourneyRaw && typeof legacyTourneyRaw === 'string') {
+      let legacyObj = null;
+      try {
+        legacyObj = JSON.parse(legacyTourneyRaw);
+      } catch {
+        legacyObj = null;
+      }
+      if (legacyObj && typeof legacyObj === 'object' && !Array.isArray(legacyObj)) {
+        const legacyClears = toNonNegInt(legacyObj.clears);
+        if (legacyClears > save.stats.modes.tournament.clears) {
+          save.stats.modes.tournament.clears = legacyClears;
+        }
+        const normalized = normalizeTourneyBestRecord(legacyObj);
+        if (normalized) {
+          const prevTurns = save.stats.modes.tournament.bestTurns;
+          if (prevTurns === null || normalized.totalTurns < prevTurns) {
+            save.stats.modes.tournament.bestTurns = normalized.totalTurns;
+          }
+          if (
+            !save.stats.modes.tournament.bestRecord ||
+            normalized.totalTurns < save.stats.modes.tournament.bestRecord.totalTurns
+          ) {
+            save.stats.modes.tournament.bestRecord = normalized;
+          }
+        }
+      }
+    }
+  }
+
+  return save;
+}
+
+export function loadSave(storageArg) {
+  const storage = resolveStorage(storageArg);
+  if (!storage) return createDefaultSave();
+
+  const raw = safeGetItem(storage, SAVE_STORAGE_KEY);
+  let parsed = null;
+  if (raw && typeof raw === 'string') {
+    try {
+      const candidate = JSON.parse(raw);
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsed = candidate;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const save = normalizeSaveObject(parsed);
+  return migrateLegacyKeys(save, parsed, storage);
+}
+
 export function persistSave(save, storageArg) {
   if (!save || typeof save !== 'object') return false;
   save.updatedAt = new Date().toISOString();
   const storage = resolveStorage(storageArg);
   if (!storage) return false;
   try {
-    storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(save));
-    return true;
+    return safeSetItem(storage, SAVE_STORAGE_KEY, JSON.stringify(save));
   } catch {
     return false;
   }
 }
 
 export function resetSave(storageArg) {
+  const existing = loadSave(storageArg);
   const fresh = createDefaultSave();
+  fresh.prefs.tutorialSeen = Boolean(existing.prefs?.tutorialSeen);
+  fresh.prefs.muted = Boolean(existing.prefs?.muted);
   fresh.updatedAt = new Date().toISOString();
   const storage = resolveStorage(storageArg);
   if (storage) {
     try {
-      storage.setItem(SAVE_STORAGE_KEY, JSON.stringify(fresh));
+      safeSetItem(storage, SAVE_STORAGE_KEY, JSON.stringify(fresh));
     } catch {
       // Ignore QuotaExceededError / SecurityError
     }
-    try {
-      storage.removeItem('aa_tourney_best');
-    } catch {
-      // Ignore SecurityError
-    }
+    safeRemoveItem(storage, LEGACY_TOURNEY_BEST_KEY);
   }
   return fresh;
+}
+
+export function getTutorialSeen(storageArg) {
+  return Boolean(loadSave(storageArg).prefs.tutorialSeen);
+}
+
+export function setTutorialSeen(seen = true, storageArg) {
+  const save = loadSave(storageArg);
+  save.prefs.tutorialSeen = Boolean(seen);
+  persistSave(save, storageArg);
+  return save.prefs.tutorialSeen;
+}
+
+export function getMutedPref(storageArg) {
+  return Boolean(loadSave(storageArg).prefs.muted);
+}
+
+export function setMutedPref(muted, storageArg) {
+  const save = loadSave(storageArg);
+  save.prefs.muted = Boolean(muted);
+  persistSave(save, storageArg);
+  return save.prefs.muted;
+}
+
+export function getTourneyBest(storageArg) {
+  return loadSave(storageArg).stats.modes.tournament.bestRecord;
+}
+
+export function setTourneyBest(record, storageArg) {
+  const save = loadSave(storageArg);
+  if (record === null) {
+    save.stats.modes.tournament.bestRecord = null;
+    persistSave(save, storageArg);
+    return null;
+  }
+
+  const candidate = normalizeTourneyBestRecord({
+    ...record,
+    date: typeof record?.date === 'string' && record.date.trim()
+      ? record.date.trim()
+      : new Date().toISOString()
+  });
+  if (!candidate) {
+    return save.stats.modes.tournament.bestRecord;
+  }
+
+  const current = save.stats.modes.tournament.bestRecord;
+  if (!current || candidate.totalTurns <= current.totalTurns) {
+    save.stats.modes.tournament.bestRecord = candidate;
+  }
+
+  const prevTurns = save.stats.modes.tournament.bestTurns;
+  save.stats.modes.tournament.bestTurns = prevTurns === null
+    ? candidate.totalTurns
+    : Math.min(prevTurns, candidate.totalTurns);
+
+  persistSave(save, storageArg);
+  return save.stats.modes.tournament.bestRecord;
+}
+
+export function exportSaveJson(storageArg) {
+  const save = loadSave(storageArg);
+  return JSON.stringify(save, null, 2);
+}
+
+export function importSaveJson(rawJson, storageArg) {
+  if (typeof rawJson !== 'string' || !rawJson.trim()) {
+    return { ok: false, error: '비어 있거나 올바르지 않은 JSON 문자열입니다.' };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    return { ok: false, error: `JSON 파싱 오류: ${err?.message || 'invalid JSON'}` };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: '세이브 데이터는 JSON 객체여야 합니다.' };
+  }
+
+  const hasKnownShape =
+    (parsed.stats && typeof parsed.stats === 'object' && !Array.isArray(parsed.stats)) ||
+    (parsed.agents && typeof parsed.agents === 'object' && !Array.isArray(parsed.agents)) ||
+    typeof parsed.version === 'number';
+  if (!hasKnownShape) {
+    return { ok: false, error: '유효한 AGENT ARENA 세이브 구조(stats/agents/version)가 아닙니다.' };
+  }
+
+  const save = normalizeSaveObject(parsed);
+  persistSave(save, storageArg);
+  return { ok: true, save };
 }
 
 export function recordBattleOutcome(
@@ -206,6 +446,7 @@ export function recordBattleOutcome(
     mode,
     winner,
     battleState,
+    difficulty = null,
     isTourneyChampion = false,
     tourneyTotalTurns = null,
     tourneyRound = 0
@@ -248,6 +489,11 @@ export function recordBattleOutcome(
       save.stats.currentWinStreak = 0;
     }
 
+    if (typeof difficulty === 'string' && VALID_DIFFICULTIES.includes(difficulty)) {
+      if (isWin) save.stats.difficulties[difficulty].wins += 1;
+      else save.stats.difficulties[difficulty].losses += 1;
+    }
+
     if (mode === 'single') {
       if (isWin) save.stats.modes.single.wins += 1;
       else save.stats.modes.single.losses += 1;
@@ -270,6 +516,17 @@ export function recordBattleOutcome(
           const prevBest = save.stats.modes.tournament.bestTurns;
           const turns = Math.floor(tourneyTotalTurns);
           save.stats.modes.tournament.bestTurns = prevBest === null ? turns : Math.min(prevBest, turns);
+
+          const lead = playerTeam[0];
+          const prevRecord = save.stats.modes.tournament.bestRecord;
+          if (!prevRecord || turns <= prevRecord.totalTurns) {
+            save.stats.modes.tournament.bestRecord = {
+              agentId: lead?.id || null,
+              agentName: lead?.agent?.name || null,
+              totalTurns: turns,
+              date: new Date().toISOString()
+            };
+          }
         }
       }
     }

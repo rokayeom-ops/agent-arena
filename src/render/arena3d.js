@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { createAgentUnit } from './unitFactory.js';
 import { VfxSystem } from './vfxSystem.js';
-import { disposeObject3D } from './materials.js';
+import { disposeObject3D, invalidateTextureCache } from './materials.js';
 
 function createCyberSkyTexture() {
   const c = document.createElement('canvas');
@@ -132,8 +132,20 @@ export class Arena3D {
     this.isPortrait = window.innerHeight > window.innerWidth;
     this.lastPreset = 'IDLE_BATTLE';
     this.lastPresetSide = 'player';
+    this.isWebGLReady = false;
+    this.polarOrbitActive = false;
+    this.polarOrbitDir = 1;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile || window.devicePixelRatio < 2, alpha: false, powerPreference: 'high-performance' });
+    try {
+      this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile || window.devicePixelRatio < 2, alpha: false, powerPreference: 'high-performance' });
+      const gl = this.renderer.getContext?.();
+      if (!gl || gl.isContextLost?.()) {
+        throw new Error('WebGL context unavailable');
+      }
+    } catch (err) {
+      this.isWebGLReady = false;
+      throw new Error(`Arena3D WebGL initialization failed: ${err?.message || err}`);
+    }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.isMobile ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -193,6 +205,7 @@ export class Arena3D {
     this._setupResize();
     this._setupPreviewDrag();
     this._setupLifecycleHandlers();
+    this.isWebGLReady = true;
     this._startLoop();
   }
 
@@ -214,6 +227,7 @@ export class Arena3D {
     this.canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
+      this.isWebGLReady = false;
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId);
         this.rafId = null;
@@ -222,9 +236,31 @@ export class Arena3D {
 
     this.canvas.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
-      this.clock.getDelta();
-      this._startLoop();
+      this.isWebGLReady = true;
+      this._recoverAfterContextRestore();
     });
+  }
+
+  _recoverAfterContextRestore() {
+    invalidateTextureCache();
+    const texKeys = ['map', 'bumpMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'aoMap', 'envMap'];
+    this.scene.traverse((obj) => {
+      if (!obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        for (const k of texKeys) {
+          if (m[k]) m[k].needsUpdate = true;
+        }
+        m.needsUpdate = true;
+      }
+    });
+    if (typeof this.resize === 'function') this.resize();
+    this.clock.getDelta();
+    this._startLoop();
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch {}
   }
 
   _startLoop() {
@@ -639,8 +675,18 @@ export class Arena3D {
   }
 
   setCameraPreset(preset, side = 'player') {
+    const prevPreset = this.lastPreset;
     this.lastPreset = preset;
     this.lastPresetSide = side;
+    if (
+      (prevPreset === 'IDLE_BATTLE' && preset === 'IDLE_BATTLE_P2') ||
+      (prevPreset === 'IDLE_BATTLE_P2' && preset === 'IDLE_BATTLE')
+    ) {
+      this.polarOrbitActive = true;
+      this.polarOrbitDir = preset === 'IDLE_BATTLE_P2' ? 1 : -1;
+    } else if (preset !== 'IDLE_BATTLE' && preset !== 'IDLE_BATTLE_P2') {
+      this.polarOrbitActive = false;
+    }
     const mob = this.isPortrait;
     const shortLand = !mob && window.innerHeight <= 520;
 
@@ -814,7 +860,27 @@ export class Arena3D {
     desiredPos.x += breathX;
     desiredPos.y += breathY;
 
-    this.camera.position.lerp(desiredPos, lerpSpeed);
+    if (this.polarOrbitActive && this.mode === 'battle') {
+      const curR = Math.hypot(this.camera.position.x, this.camera.position.z);
+      const tgtR = Math.hypot(desiredPos.x, desiredPos.z);
+      const curTheta = Math.atan2(this.camera.position.z, this.camera.position.x);
+      const tgtTheta = Math.atan2(desiredPos.z, desiredPos.x);
+      let dTheta = tgtTheta - curTheta;
+      while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+      while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+      if (Math.abs(Math.abs(dTheta) - Math.PI) < 0.08) {
+        dTheta = this.polarOrbitDir * Math.PI;
+      }
+      const nextR = THREE.MathUtils.lerp(curR, tgtR, lerpSpeed);
+      const nextTheta = curTheta + dTheta * lerpSpeed;
+      const nextY = THREE.MathUtils.lerp(this.camera.position.y, desiredPos.y, lerpSpeed);
+      this.camera.position.set(Math.cos(nextTheta) * nextR, nextY, Math.sin(nextTheta) * nextR);
+      if (Math.abs(dTheta) < 0.015 && Math.abs(tgtR - curR) < 0.08) {
+        this.polarOrbitActive = false;
+      }
+    } else {
+      this.camera.position.lerp(desiredPos, lerpSpeed);
+    }
     this.camLookCurrent.lerp(this.camLookTarget, lerpSpeed);
 
     if (Math.abs(this.camera.fov - this.camFovTarget) > 0.05) {

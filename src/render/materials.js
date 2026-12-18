@@ -13,7 +13,7 @@ export function disposeObject3D(root) {
   const disposedTex = new Set();
 
   root.traverse((obj) => {
-    if (obj.geometry && !disposedGeo.has(obj.geometry)) {
+    if (obj.geometry && !obj.geometry.userData?.shared && !disposedGeo.has(obj.geometry)) {
       disposedGeo.add(obj.geometry);
       obj.geometry.dispose();
     }
@@ -133,6 +133,24 @@ export function makeTextCanvasTexture(text, bg, fg, subText = '') {
   tex.userData = { shared: true };
   cachedTextTextures.set(key, tex);
   return tex;
+}
+
+export function invalidateTextureCache() {
+  const touch = (tex) => {
+    if (!tex) return;
+    tex.needsUpdate = true;
+    if (tex.userData) tex.userData.shared = false;
+  };
+  touch(cachedPlushBump);
+  touch(cachedSwirlTex);
+  touch(cachedRainbowTex);
+  for (const tex of cachedTextTextures.values()) {
+    touch(tex);
+  }
+  cachedPlushBump = null;
+  cachedSwirlTex = null;
+  cachedRainbowTex = null;
+  cachedTextTextures.clear();
 }
 
 export function plushMat(color) {

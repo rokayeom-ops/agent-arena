@@ -1,0 +1,19 @@
+{
+  "name": "agent-arena",
+  "version": "3.5.0",
+  "description": "AGENT ARENA — 20종 AI 에이전트 3D 턴제 전략 배틀 게임",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "start:open": "node server.mjs --open",
+    "test": "node tools/test_regression.mjs",
+    "audit": "node tools/audit_sim.mjs",
+    "e2e": "node tools/test_e2e.mjs",
+    "audio": "node tools/compose_audio.mjs",
+    "thumbs": "node tools/generate_thumbs.mjs"
+  }
+}

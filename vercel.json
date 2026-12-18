@@ -1,0 +1,41 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    { "src": "^/tools(?:/.*)?$", "status": 404 },
+    { "src": "^/.*\\.[mM][dD]$", "status": 404 },
+    { "src": "^/server\\.mjs$", "status": 404 },
+    { "src": "^/start_game\\.bat$", "status": 404 },
+    { "src": "^/package\\.json$", "status": 404 },
+    { "src": "^/vercel\\.json$", "status": 404 },
+    {
+      "src": "^/assets/(.*)$",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/vendor/(.*)$",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/(?:sw\\.js|index\\.html)?$",
+      "headers": {
+        "Cache-Control": "no-cache"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/manifest\\.webmanifest$",
+      "headers": {
+        "Content-Type": "application/manifest+json; charset=utf-8",
+        "Cache-Control": "no-cache"
+      },
+      "continue": true
+    },
+    { "handle": "filesystem" }
+  ]
+}

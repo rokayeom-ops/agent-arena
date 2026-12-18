@@ -11,8 +11,10 @@ import {
   ACHIEVEMENTS,
   evaluateAchievements
 } from '../src/data/achievements.js';
+import { josa } from '../src/data/korean.js';
 import {
   GUARD_ACTION,
+  PASSIVE_HOOKS,
   createBattleState,
   createTeamBattleState,
   applyOpeningPassives,
@@ -21,15 +23,30 @@ import {
   canUseAction,
   getEffectiveSkillCost,
   getStat,
-  switchFighter
+  switchFighter,
+  getMaxHpForAgent,
+  calculateDamagePreview,
+  serializeBattleState,
+  deserializeBattleState,
+  cloneBattleState,
+  stepTurn
 } from '../src/engine/battleEngine.js';
+import { chooseAiAction } from '../src/engine/aiController.js';
 import {
   SAVE_STORAGE_KEY,
   createDefaultSave,
   loadSave,
   resetSave,
   recordBattleOutcome,
-  getCodexSummary
+  getCodexSummary,
+  getTutorialSeen,
+  setTutorialSeen,
+  getTourneyBest,
+  setTourneyBest,
+  getMutedPref,
+  setMutedPref,
+  exportSaveJson,
+  importSaveJson
 } from '../src/engine/storage.js';
 
 const zeroRng = () => 0.0;
@@ -486,4 +503,194 @@ assert.ok(blockerAgent && rlAgent && appleAgent && delayedAgent && recoilAgent &
   console.log('PASS [18/18]: All 10 ACHIEVEMENTS unlock deterministically and preserve initial unlockedAt.');
 }
 
-console.log('\nALL 18 ENGINE & v3.0 REGRESSION TESTS PASSED!');
+// ==================== v3.5 PHASE 1 + PHASE 2 REGRESSION TESTS (19..24) ====================
+const byId = (id) => AGENTS.find(a => a.id === id);
+
+{
+  // Test 19: Korean particle helper strips ] and 】, and delayedHit reservation uses proper particle
+  assert.equal(josa('[백그라운드 결제 추가타]', '이/가'), '[백그라운드 결제 추가타]가');
+  assert.equal(josa('【스킬】', '이/가'), '【스킬】이');
+  assert.equal(josa('[결제 완료]', '이/가'), '[결제 완료]가');
+
+  const meta = byId('01_meta_muse');
+  const st = createBattleState('01_meta_muse', '02_pickle', { rng: zeroRng });
+  const delayedSkill = meta.skills.find(s => s.effects?.delayedHit);
+  assert.ok(delayedSkill, '01_meta_muse should have a delayedHit skill');
+  st.fighters.player.tk = 100;
+  const ev = executeSingleAction(st, 'player', delayedSkill);
+  const reserveInfo = ev.find(e => e.type === 'INFO' && String(e.message || '').includes('예약되었다'));
+  assert.ok(reserveInfo, 'Expected delayedHit reservation INFO event');
+  assert.ok(!reserveInfo.message.includes('추가타]이'), `Bad particle in: ${reserveInfo.message}`);
+  assert.ok(reserveInfo.message.includes('추가타]가'), `Expected 가 particle in: ${reserveInfo.message}`);
+  console.log('PASS [19/24]: Korean particle strips ]/】 and delayedHit log uses proper josa.');
+}
+
+{
+  // Test 20: BLOCKED checks base skill.cost >= 30 (immune to -TK discounts and +TK surcharges)
+  const bird = byId('18_naver_bird'); // native_api discounts cost by -4 TK
+  const genspark = byId('10_genspark'); // moa_fusion adds +5 TK to 25-TK skills
+  const st = createBattleState('18_naver_bird', '10_genspark', { rng: zeroRng });
+  st.fighters.player.tk = 100;
+  st.fighters.enemy.tk = 100;
+  st.fighters.player.debuff = { id: 'BLOCKED', turns: 2, justApplied: false };
+  st.fighters.enemy.debuff = { id: 'BLOCKED', turns: 2, justApplied: false };
+
+  const bird30 = bird.skills.find(s => s.cost >= 30);
+  assert.ok(bird30, '18_naver_bird should have a >=30 base cost skill');
+  assert.equal(canUseAction(st.fighters.player, bird30).ok, false, 'Discounted >=30 base cost skill must remain BLOCKED');
+
+  const gs25 = genspark.skills.find(s => s.cost > 0 && s.cost < 30);
+  if (gs25) {
+    assert.equal(canUseAction(st.fighters.enemy, gs25).ok, true, 'Surcharged <30 base cost skill must NOT be falsely BLOCKED');
+  }
+  console.log('PASS [20/24]: BLOCKED checks base skill.cost >= 30 regardless of cost modifiers.');
+}
+
+{
+  // Test 21: Unified dispelEnemy (critBuff + no empty INFO), 3vs3 benched delayedHit telemetry, HALLUCINATION threshold passive
+  const meta = byId('01_meta_muse');
+  const pickle = byId('02_pickle');
+
+  // 21a) Benched caster receives delayedHit damage & KO telemetry in 3vs3
+  const tState = createTeamBattleState(
+    ['01_meta_muse', '03_openai_dots', '04_google_gemini_agent'],
+    ['02_pickle', '12_devin', '16_cursor'],
+    { rng: zeroRng }
+  );
+  const delayedSkill = meta.skills.find(s => s.effects?.delayedHit);
+  tState.fighters.player.tk = 100;
+  executeSingleAction(tState, 'player', delayedSkill);
+  // Switch Meta Muse (idx 0) to OpenAI Dots (idx 1) before delayedHit fires on Turn 2
+  switchFighter(tState, 'player', 1);
+  resolveTurnEnd(tState); // Turn 1 end -> decrements delay
+  tState.fighters.enemy.hp = 5; // Ensure delayedHit scores a KO on Turn 2 end
+  resolveTurnEnd(tState); // Turn 2 end -> delayedHit explodes!
+  assert.ok(tState.teams.player[0].telemetry.totalDamageDealt > 0, 'Original caster (benched Meta Muse) should receive delayedHit damage');
+  assert.equal(tState.teams.player[0].telemetry.kos, 1, 'Original caster (benched Meta Muse) should receive delayedHit KO');
+  assert.equal(tState.teams.player[1].telemetry.kos, 0, 'Active switched-in teammate must NOT steal delayedHit KO');
+
+  // 21b) dispelEnemy clears critBuff and does not emit INFO when target has no buffs
+  const dispelAgent = AGENTS.find(a => a.skills.some(s => s.effects?.dispelEnemy));
+  const dispelSkill = dispelAgent.skills.find(s => s.effects?.dispelEnemy);
+  const dState = createBattleState(dispelAgent.id, '16_cursor', { rng: zeroRng });
+  dState.fighters.player.tk = 100;
+  dState.fighters.enemy.critBuff = { val: 0.25, turns: 2 };
+  const evWithBuff = executeSingleAction(dState, 'player', dispelSkill);
+  assert.equal(dState.fighters.enemy.critBuff.val, 0, 'dispelEnemy must clear critBuff.val');
+  assert.equal(dState.fighters.enemy.critBuff.turns, 0, 'dispelEnemy must clear critBuff.turns');
+  assert.ok(evWithBuff.some(e => e.type === 'INFO' && String(e.message || '').includes('버프와 방어막이')), 'Should emit dispel INFO when buff existed');
+
+  dState.fighters.player.tk = 100;
+  dState.fighters.enemy.approval = false;
+  dState.fighters.enemy.modTimers = [];
+  dState.fighters.enemy.critBuff = { val: 0, turns: 0 };
+  const evNoBuff = executeSingleAction(dState, 'player', dispelSkill);
+  assert.ok(!evNoBuff.some(e => e.type === 'INFO' && String(e.message || '').includes('버프와 방어막이')), 'Should NOT emit empty dispel INFO when target had no buffs');
+
+  // 21c) HALLUCINATION self-hit triggers threshold passives (e.g. Pickle dawn_reset at <=40% HP)
+  const hState = createBattleState('02_pickle', '01_meta_muse', { rng: () => 0.99 });
+  hState.fighters.player.hp = Math.floor(hState.fighters.player.maxHp * 0.42);
+  hState.fighters.player.debuff = { id: 'HALLUCINATION', turns: 2, justApplied: false };
+  const hEvents = executeSingleAction(hState, 'player', pickle.skills[0]);
+  assert.ok(hEvents.some(e => e.type === 'MISS_SELF_HIT'), 'Expected HALLUCINATION self-hit with high rng');
+  assert.ok(hEvents.some(e => e.type === 'PASSIVE_TRIGGER' && e.side === 'player'), 'Threshold passive must fire after HALLUCINATION self-hit');
+  console.log('PASS [21/24]: Unified dispelEnemy, 3vs3 benched delayedHit telemetry, and HALLUCINATION threshold passive verified.');
+}
+
+{
+  // Test 22: Deterministic serialize/deserialize/clone + stepTurn + 20/20 PASSIVE_HOOKS
+  assert.equal(Object.keys(PASSIVE_HOOKS).length, 20, 'PASSIVE_HOOKS must cover all 20 agents');
+  for (const ag of AGENTS) {
+    assert.ok(PASSIVE_HOOKS[ag.passive.id], `Missing PASSIVE_HOOKS entry for ${ag.id} (${ag.passive.id})`);
+    assert.equal(getMaxHpForAgent(ag), Math.round(ag.stats.hp * 1.8));
+  }
+
+  const s1 = createBattleState('04_google_gemini_agent', '14_claude_code', { seed: 424242 });
+  applyOpeningPassives(s1);
+  const json = serializeBattleState(s1);
+  assert.equal(typeof json, 'string');
+  const s2 = deserializeBattleState(json);
+  const s3 = cloneBattleState(s1);
+
+  const pAct = s1.fighters.player.agent.skills[0];
+  const eAct = s1.fighters.enemy.agent.skills[0];
+  const r1 = stepTurn(s1, pAct, eAct);
+  const r2 = stepTurn(s2, pAct, eAct);
+  const r3 = stepTurn(s3, pAct, eAct);
+
+  assert.equal(r1.state.fighters.player.hp, r2.state.fighters.player.hp);
+  assert.equal(r1.state.fighters.enemy.hp, r2.state.fighters.enemy.hp);
+  assert.equal(r1.state.rngState, r2.state.rngState);
+  assert.equal(r1.state.fighters.enemy.hp, r3.state.fighters.enemy.hp);
+  assert.equal(s1.turn, 1, 'Pure stepTurn must NOT mutate original state');
+  console.log('PASS [22/24]: Seedable PRNG, serialize/deserialize/clone, pure stepTurn, and 20/20 PASSIVE_HOOKS verified.');
+}
+
+{
+  // Test 23: Shared calculateDamagePreview and Hard Expectimax AI decision making
+  const st = createBattleState('18_naver_bird', '16_cursor', { seed: 9911 });
+  applyOpeningPassives(st);
+  st.fighters.player.hp = 18; // In easy KO range
+  st.fighters.enemy.hp = 25;
+  st.fighters.enemy.tk = 80;
+  const preview = calculateDamagePreview(st, st.fighters.enemy, st.fighters.player, st.fighters.enemy.agent.skills[0]);
+  assert.ok(preview.expected > 0 && preview.max >= preview.min, 'calculateDamagePreview must return valid bounds');
+
+  const t0 = performance.now();
+  const chosen = chooseAiAction(st, 'enemy', 'hard');
+  const dt = performance.now() - t0;
+  assert.ok(chosen && chosen.id, 'Hard AI must return a valid action');
+  assert.equal(chosen.kind, 'attack', 'Hard AI should finish low-HP opponent with an attack');
+  assert.ok(dt < 50, `Hard AI rollout should be fast (<50ms), took ${dt.toFixed(2)}ms`);
+  console.log(`PASS [23/24]: Shared calculateDamagePreview and Hard Expectimax AI (${dt.toFixed(2)}ms) verified.`);
+}
+
+{
+  // Test 24: storage.js v3.5 SSOT wrappers, legacy migration, export/import, and throwing storage safety
+  const map = new Map([
+    ['aa_tutorial_seen', '1'],
+    ['aa_muted', '1'],
+    ['aa_tourney_best', 'null'] // Corrupt/literal null string that used to crash gameApp!
+  ]);
+  const mockStorage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)); },
+    removeItem: (k) => { map.delete(k); }
+  };
+
+  assert.equal(getTutorialSeen(mockStorage), true);
+  assert.equal(getMutedPref(mockStorage), true);
+  assert.equal(getTourneyBest(mockStorage), null);
+
+  setTutorialSeen(false, mockStorage);
+  assert.equal(getTutorialSeen(mockStorage), false);
+  setMutedPref(false, mockStorage);
+  assert.equal(getMutedPref(mockStorage), false);
+
+  setTourneyBest({ agentId: '04_google_gemini_agent', agentName: '구글 제미나이', totalTurns: 22, date: '2026-12-18' }, mockStorage);
+  assert.equal(getTourneyBest(mockStorage)?.totalTurns, 22);
+  setTourneyBest({ agentId: '04_google_gemini_agent', agentName: '구글 제미나이', totalTurns: 30, date: '2026-12-18' }, mockStorage);
+  assert.equal(getTourneyBest(mockStorage)?.totalTurns, 22, 'Worse turn count must not overwrite best record');
+
+  const exported = exportSaveJson(mockStorage);
+  const badImport = importSaveJson('{not-json', mockStorage);
+  assert.equal(badImport.ok, false);
+  const goodImport = importSaveJson(exported, mockStorage);
+  assert.equal(goodImport.ok, true);
+  assert.equal(getTourneyBest(mockStorage)?.totalTurns, 22);
+
+  // Throwing storage (Safari private mode / blocked cookies) must NEVER crash
+  const throwingStorage = {
+    getItem() { throw new Error('SecurityError'); },
+    setItem() { throw new Error('QuotaExceededError'); },
+    removeItem() { throw new Error('SecurityError'); }
+  };
+  assert.equal(getTutorialSeen(throwingStorage), false);
+  assert.equal(getTourneyBest(throwingStorage), null);
+  assert.equal(getMutedPref(throwingStorage), false);
+  assert.doesNotThrow(() => setTutorialSeen(true, throwingStorage));
+  assert.doesNotThrow(() => setMutedPref(true, throwingStorage));
+  console.log('PASS [24/24]: storage.js v3.5 SSOT wrappers, export/import, and blocked-storage safety verified.');
+}
+
+console.log('\nALL 24 ENGINE & v3.5 REGRESSION TESTS PASSED!');

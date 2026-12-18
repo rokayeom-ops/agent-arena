@@ -57,21 +57,43 @@ function envADSR(t, dur, a, d, s, r) {
   return 0;
 }
 
-// Band-limited-ish soft saw / square / tri
-function oscSaw(phase) {
-  const p = phase - Math.floor(phase);
-  return 2 * p - 1;
+// PolyBLEP residual for anti-aliased saw/square transitions
+function polyBlep(t, dt) {
+  if (dt <= 0) return 0;
+  if (t < dt) {
+    const x = t / dt;
+    return x + x - x * x - 1;
+  }
+  if (t > 1 - dt) {
+    const x = (t - 1) / dt;
+    return x * x + x + x + 1;
+  }
+  return 0;
 }
-function oscSquare(phase, pw = 0.5) {
+
+// Band-limited PolyBLEP saw / square / tri oscillators
+function oscSaw(phase, dt = 0) {
   const p = phase - Math.floor(phase);
-  return p < pw ? 1 : -1;
+  let v = 2 * p - 1;
+  if (dt > 0) v -= polyBlep(p, dt);
+  return v;
+}
+function oscSquare(phase, pw = 0.5, dt = 0) {
+  const p = phase - Math.floor(phase);
+  let v = p < pw ? 1 : -1;
+  if (dt > 0) {
+    v += polyBlep(p, dt);
+    const p2 = p - pw < 0 ? p - pw + 1 : p - pw;
+    v -= polyBlep(p2, dt);
+  }
+  return v;
 }
 function oscTri(phase) {
   const p = phase - Math.floor(phase);
   return 1 - 4 * Math.abs(p - 0.5);
 }
 
-// Rich Stereo Supersaw / Pad / Lead voice with 1-pole resonant low-pass filter
+// Rich Stereo Supersaw / Pad / Lead voice with 2-pole Cytomic SVF low-pass filter
 function addSynthNote(buf, startSec, durSec, midi, opts = {}) {
   const {
     vol = 0.22,
@@ -85,6 +107,7 @@ function addSynthNote(buf, startSec, durSec, midi, opts = {}) {
     release = 0.18,
     cutoffStart = 4200,
     cutoffEnd = 1200,
+    filterQ = 0.82,
     sidechainBeat = 0, // beat duration in sec if sidechained
     sidechainAmt = 0,
     loop = false
@@ -110,7 +133,10 @@ function addSynthNote(buf, startSec, durSec, midi, opts = {}) {
     panR[v] = Math.sin(((vp + 1) * Math.PI) / 4);
   }
 
-  let lpL = 0, lpR = 0;
+  // 2-pole State Variable Filter (SVF) integrator states per stereo channel
+  let ic1eqL = 0, ic2eqL = 0;
+  let ic1eqR = 0, ic2eqR = 0;
+  const kDamp = 1 / Math.max(0.5, filterQ);
   const invV = 1 / Math.sqrt(voices);
 
   for (let i = 0; i < nSamples; i++) {
@@ -118,36 +144,58 @@ function addSynthNote(buf, startSec, durSec, midi, opts = {}) {
     const e = envADSR(t, durSec, attack, decay, sustain, release);
     if (e <= 0.0001) continue;
 
+    // Smooth sidechain ducking with 5ms down-ramp (eliminates beat-boundary clicks)
     let sc = 1.0;
     if (sidechainBeat > 0 && sidechainAmt > 0) {
       const absT = startSec + t;
-      const beatPos = (absT % sidechainBeat) / sidechainBeat;
-      if (beatPos < 0.38) {
-        const duck = Math.sin((beatPos / 0.38) * (Math.PI / 2));
+      const tInBeat = absT % sidechainBeat;
+      const attackSec = Math.min(0.005, sidechainBeat * 0.05);
+      const releaseEnd = sidechainBeat * 0.38;
+      if (tInBeat < attackSec) {
+        const r = 0.5 - 0.5 * Math.cos((tInBeat / attackSec) * Math.PI);
+        sc = 1.0 - sidechainAmt * r;
+      } else if (tInBeat < releaseEnd) {
+        const u = (tInBeat - attackSec) / Math.max(0.001, releaseEnd - attackSec);
+        const duck = Math.sin(u * (Math.PI / 2));
         sc = (1 - sidechainAmt) + sidechainAmt * duck;
       }
     }
 
     let sL = 0, sR = 0;
     for (let v = 0; v < voices; v++) {
-      phases[v] += freqs[v] / sr;
+      const dtPhase = freqs[v] / sr;
+      phases[v] += dtPhase;
       let s = 0;
-      if (wave === 'saw') s = oscSaw(phases[v]);
-      else if (wave === 'square') s = oscSquare(phases[v], 0.42);
+      if (wave === 'saw') s = oscSaw(phases[v], dtPhase);
+      else if (wave === 'square') s = oscSquare(phases[v], 0.42, dtPhase);
       else if (wave === 'tri') s = oscTri(phases[v]);
       else s = Math.sin(phases[v] * Math.PI * 2);
       sL += s * panL[v];
       sR += s * panR[v];
     }
 
+    // 2-pole TPT State Variable Filter (lowpass output)
     const frac = Math.min(1, t / Math.max(0.05, durSec));
-    const cutoff = Math.max(120, cutoffStart + (cutoffEnd - cutoffStart) * frac);
-    const alpha = Math.min(0.95, (2 * Math.PI * cutoff) / (2 * Math.PI * cutoff + sr));
-    lpL += alpha * (sL - lpL);
-    lpR += alpha * (sR - lpR);
+    const cutoff = Math.max(90, Math.min(sr * 0.42, cutoffStart + (cutoffEnd - cutoffStart) * frac));
+    const gFilt = Math.tan((Math.PI * cutoff) / sr);
+    const a1 = 1 / (1 + gFilt * (gFilt + kDamp));
+    const a2 = gFilt * a1;
+    const a3 = gFilt * a2;
+
+    const v3L = sL - ic2eqL;
+    const v1L = a1 * ic1eqL + a2 * v3L;
+    const v2L = ic2eqL + a2 * ic1eqL + a3 * v3L;
+    ic1eqL = 2 * v1L - ic1eqL;
+    ic2eqL = 2 * v2L - ic2eqL;
+
+    const v3R = sR - ic2eqR;
+    const v1R = a1 * ic1eqR + a2 * v3R;
+    const v2R = ic2eqR + a2 * ic1eqR + a3 * v3R;
+    ic1eqR = 2 * v1R - ic1eqR;
+    ic2eqR = 2 * v2R - ic2eqR;
 
     const g = e * vol * invV * sc;
-    addSample(buf, startIdx + i, lpL * g, lpR * g, loop);
+    addSample(buf, startIdx + i, v2L * g, v2R * g, loop);
   }
 }
 
@@ -266,21 +314,36 @@ function applyStereoSpace(buf, { delaySec = 0.28, delayMix = 0.18, reverbMix = 0
     }
   }
 
-  // Lightweight lush stereo comb reverb
+  // Lush stereo comb reverb with 2-pass wrap-around tail for seamless looping BGM
   if (reverbMix > 0) {
-    const tapsL = [0.0297, 0.0371, 0.0411, 0.0437].map(s => Math.round(s * sr));
-    const tapsR = [0.0311, 0.0389, 0.0427, 0.0463].map(s => Math.round(s * sr));
+    const tapsL = [0.0297, 0.0371, 0.0411, 0.0437].map(s => Math.max(1, Math.round(s * sr)));
+    const tapsR = [0.0311, 0.0389, 0.0427, 0.0463].map(s => Math.max(1, Math.round(s * sr)));
     const revL = new Float32Array(len);
     const revR = new Float32Array(len);
+    const passes = loop ? 2 : 1;
+
     for (let k = 0; k < tapsL.length; k++) {
       const dL = tapsL[k];
       const dR = tapsR[k];
       const decay = 0.56 - k * 0.04;
-      for (let i = 0; i < len; i++) {
-        const srcL = i >= dL ? buf.L[i - dL] + revL[i - dL] * decay : (loop ? buf.L[len + i - dL] : 0);
-        const srcR = i >= dR ? buf.R[i - dR] + revR[i - dR] * decay : (loop ? buf.R[len + i - dR] : 0);
-        revL[i] += srcL * 0.25;
-        revR[i] += srcR * 0.25;
+      const ringL = new Float32Array(dL);
+      const ringR = new Float32Array(dR);
+      let pL = 0, pR = 0;
+
+      for (let pass = 0; pass < passes; pass++) {
+        const record = pass === passes - 1;
+        for (let i = 0; i < len; i++) {
+          const yL = ringL[pL];
+          const yR = ringR[pR];
+          ringL[pL] = buf.L[i] + yL * decay;
+          ringR[pR] = buf.R[i] + yR * decay;
+          pL = (pL + 1) % dL;
+          pR = (pR + 1) % dR;
+          if (record) {
+            revL[i] += yL * 0.25;
+            revR[i] += yR * 0.25;
+          }
+        }
       }
     }
     for (let i = 0; i < len; i++) {
@@ -697,6 +760,24 @@ function renderBgmDefeat() {
   writeWav(path.join(bgmDir, 'bgm_defeat.wav'), buf, 0.80);
 }
 
+// Clean 15-30ms raised-cosine tail fade-out to eliminate buffer-end pop/click artifacts
+function applyTailFade(buf, fadeSec = 0.022) {
+  const maxFade = Math.floor(buf.length * 0.35);
+  const fadeSamples = Math.min(maxFade, Math.max(1, Math.round(fadeSec * buf.sampleRate)));
+  const start = buf.length - fadeSamples;
+  for (let i = 0; i < fadeSamples; i++) {
+    const u = (i + 1) / fadeSamples;
+    const g = 0.5 * (1 + Math.cos(u * Math.PI));
+    buf.L[start + i] *= g;
+    buf.R[start + i] *= g;
+  }
+}
+
+function writeSfxWav(filename, buf, targetPeak = 0.85, fadeSec = 0.024) {
+  applyTailFade(buf, fadeSec);
+  writeWav(path.join(sfxDir, filename), buf, targetPeak);
+}
+
 // ==================== 20 STUDIO SFX RENDERERS (44.1kHz Stereo) ====================
 function renderAllSfx() {
   const sr = 44100;
@@ -710,7 +791,7 @@ function renderAllSfx() {
       const s = Math.sin(2 * Math.PI * f * t) * Math.exp(-t * 95) * 0.45;
       addSample(b, i, s, s);
     }
-    writeWav(path.join(sfxDir, 'sfx_hover.wav'), b, 0.45);
+    writeSfxWav('sfx_hover.wav', b, 0.45, 0.016);
   }
 
   // 2. sfx_click (2-layer cyber confirm)
@@ -722,19 +803,26 @@ function renderAllSfx() {
       const s2 = t > 0.025 ? Math.sin(2 * Math.PI * 1380 * (t - 0.025)) * Math.exp(-(t - 0.025) * 32) * 0.42 : 0;
       addSample(b, i, s1 + s2, (s1 + s2) * 0.98);
     }
-    writeWav(path.join(sfxDir, 'sfx_click.wav'), b, 0.72);
+    writeSfxWav('sfx_click.wav', b, 0.72, 0.020);
   }
 
-  // 3. sfx_error
+  // 3. sfx_error (PolyBLEP + smoothed gates + tail fade)
   {
     const b = createStereoBuffer(0.24, sr);
+    const dtPhase = 175 / sr;
+    const smoothGate = (t, a, end, ramp = 0.005) => {
+      if (t < a || t > end) return 0;
+      if (t < a + ramp) return (t - a) / ramp;
+      if (t > end - ramp) return (end - t) / ramp;
+      return 1;
+    };
     for (let i = 0; i < b.length; i++) {
       const t = i / sr;
-      const gate = (t < 0.09 || (t > 0.11 && t < 0.21)) ? 1 : 0;
-      const s = oscSaw(t * 175) * 0.45 * gate * Math.exp(-t * 6);
+      const gate = Math.max(smoothGate(t, 0.0, 0.092), smoothGate(t, 0.11, 0.215));
+      const s = oscSaw(t * 175, dtPhase) * 0.45 * gate * Math.exp(-t * 6);
       addSample(b, i, s, s);
     }
-    writeWav(path.join(sfxDir, 'sfx_error.wav'), b, 0.72);
+    writeSfxWav('sfx_error.wav', b, 0.72, 0.024);
   }
 
   // 4. sfx_battle_start (Cinematic Cyber Arena Warp Drop)
@@ -744,15 +832,16 @@ function renderAllSfx() {
     for (let i = 0; i < b.length; i++) {
       const t = i / sr;
       const f = t < 0.35 ? 110 + (t / 0.35) * 520 : 630 * Math.exp(-(t - 0.35) * 4.5) + 55;
-      ph += f / sr;
+      const dtPhase = f / sr;
+      ph += dtPhase;
       const drop = t >= 0.35 ? Math.sin(2 * Math.PI * (140 * Math.exp(-(t - 0.35) * 14) + 42) * (t - 0.35)) * Math.exp(-(t - 0.35) * 3.2) * 0.85 : 0;
-      const s = (oscSaw(ph) * 0.28 * Math.exp(-t * 2.2) + drop);
+      const s = (oscSaw(ph, dtPhase) * 0.28 * Math.exp(-t * 2.2) + drop);
       addSample(b, i, s, s);
     }
     addSynthNote(b, 0.35, 0.55, 65, { vol: 0.24, voices: 4, detuneCents: 16, cutoffStart: 4200, cutoffEnd: 900 });
     addSynthNote(b, 0.35, 0.55, 72, { vol: 0.20, voices: 4, detuneCents: 16, cutoffStart: 4200, cutoffEnd: 900 });
     applyStereoSpace(b, { delayMix: 0.12, reverbMix: 0.24 });
-    writeWav(path.join(sfxDir, 'sfx_battle_start.wav'), b, 0.88);
+    writeSfxWav('sfx_battle_start.wav', b, 0.88, 0.028);
   }
 
   // 5. sfx_skill_lock
@@ -760,7 +849,7 @@ function renderAllSfx() {
     const b = createStereoBuffer(0.22, sr);
     addSynthNote(b, 0.0, 0.06, 76, { vol: 0.32, voices: 2, wave: 'tri', attack: 0.003, release: 0.04 });
     addSynthNote(b, 0.055, 0.09, 83, { vol: 0.35, voices: 2, wave: 'tri', attack: 0.003, release: 0.08 });
-    writeWav(path.join(sfxDir, 'sfx_skill_lock.wav'), b, 0.78);
+    writeSfxWav('sfx_skill_lock.wav', b, 0.78, 0.022);
   }
 
   // 6. sfx_ult_cutin (Cinematic Braaam + High Cyber Shutter Slash!)
@@ -772,14 +861,16 @@ function renderAllSfx() {
       // High shimmer slash
       const slash = t < 0.22 ? Math.sin(2 * Math.PI * (2400 - t * 6500) * t) * Math.exp(-t * 14) * 0.45 : 0;
       // Deep sci-fi brass BRAAAM
-      ph += (58 + Math.sin(t * 24) * 1.5) / sr;
-      const braam = (oscSaw(ph) * 0.55 + Math.sin(ph * Math.PI * 2) * 0.6) * Math.exp(-t * 2.2) * (t < 0.04 ? t / 0.04 : 1);
+      const f = 58 + Math.sin(t * 24) * 1.5;
+      const dtPhase = f / sr;
+      ph += dtPhase;
+      const braam = (oscSaw(ph, dtPhase) * 0.55 + Math.sin(ph * Math.PI * 2) * 0.6) * Math.exp(-t * 2.2) * (t < 0.04 ? t / 0.04 : 1);
       addSample(b, i, slash + braam * 0.75, slash * 0.9 + braam * 0.75);
     }
     addSynthNote(b, 0.04, 0.55, 41, { vol: 0.35, voices: 5, detuneCents: 20, wave: 'saw', cutoffStart: 2800, cutoffEnd: 450 });
     addSynthNote(b, 0.04, 0.55, 53, { vol: 0.25, voices: 4, detuneCents: 18, wave: 'saw', cutoffStart: 3400, cutoffEnd: 600 });
     applyStereoSpace(b, { delayMix: 0.1, reverbMix: 0.26 });
-    writeWav(path.join(sfxDir, 'sfx_ult_cutin.wav'), b, 0.92);
+    writeSfxWav('sfx_ult_cutin.wav', b, 0.92, 0.028);
   }
 
   // 7. sfx_cast_charge
@@ -789,12 +880,13 @@ function renderAllSfx() {
     for (let i = 0; i < b.length; i++) {
       const t = i / sr;
       const f = 220 * Math.pow(4.8, t / 0.42);
-      ph += f / sr;
-      const s = (oscTri(ph) * 0.5 + oscSaw(ph * 1.005) * 0.25) * Math.sin((t / 0.42) * Math.PI) * 0.7;
+      const dtPhase = f / sr;
+      ph += dtPhase;
+      const s = (oscTri(ph) * 0.5 + oscSaw(ph * 1.005, dtPhase * 1.005) * 0.25) * Math.sin((t / 0.42) * Math.PI) * 0.7;
       addSample(b, i, s, s * 0.96);
     }
     applyStereoSpace(b, { delayMix: 0.14, reverbMix: 0.16 });
-    writeWav(path.join(sfxDir, 'sfx_cast_charge.wav'), b, 0.78);
+    writeSfxWav('sfx_cast_charge.wav', b, 0.78, 0.024);
   }
 
   // 8. sfx_phone_ring (Pickle Cyber Retro Telephone Ring!)
@@ -809,7 +901,7 @@ function renderAllSfx() {
       addSample(b, i, s * 0.95, s * 1.05);
     }
     applyStereoSpace(b, { delayMix: 0.1, reverbMix: 0.14 });
-    writeWav(path.join(sfxDir, 'sfx_phone_ring.wav'), b, 0.80);
+    writeSfxWav('sfx_phone_ring.wav', b, 0.80, 0.026);
   }
 
   // 9. sfx_guard_shield (Hex Hologram Dome Deploy)
@@ -822,7 +914,7 @@ function renderAllSfx() {
       });
     }
     applyStereoSpace(b, { delayMix: 0.16, reverbMix: 0.26 });
-    writeWav(path.join(sfxDir, 'sfx_guard_shield.wav'), b, 0.82);
+    writeSfxWav('sfx_guard_shield.wav', b, 0.82, 0.026);
   }
 
   // 10. sfx_hit_light
@@ -834,7 +926,7 @@ function renderAllSfx() {
       const s = noise() * Math.exp(-t * 28) * 0.45;
       addSample(b, i, s, s);
     }
-    writeWav(path.join(sfxDir, 'sfx_hit_light.wav'), b, 0.84);
+    writeSfxWav('sfx_hit_light.wav', b, 0.84, 0.022);
   }
 
   // 11. sfx_hit_heavy
@@ -848,7 +940,7 @@ function renderAllSfx() {
       addSample(b, i, sub + cr * 0.95, sub + cr * 1.05);
     }
     applyStereoSpace(b, { delayMix: 0.08, reverbMix: 0.18 });
-    writeWav(path.join(sfxDir, 'sfx_hit_heavy.wav'), b, 0.90);
+    writeSfxWav('sfx_hit_heavy.wav', b, 0.90, 0.026);
   }
 
   // 12. sfx_hit_ult (Massive Cyber Shockwave Explosion)
@@ -863,40 +955,46 @@ function renderAllSfx() {
       addSample(b, i, sub + blast * 0.95 + zap, sub + blast * 1.05 - zap * 0.8);
     }
     applyStereoSpace(b, { delayMix: 0.12, reverbMix: 0.28 });
-    writeWav(path.join(sfxDir, 'sfx_hit_ult.wav'), b, 0.94);
+    writeSfxWav('sfx_hit_ult.wav', b, 0.94, 0.028);
   }
 
-  // 13. sfx_slash (High-speed Cyber Blade Slash)
+  // 13. sfx_slash (High-speed Cyber Blade Slash with PolyBLEP metallic sheen)
   {
     const b = createStereoBuffer(0.32, sr);
     let prev = 0;
+    let ph = 0;
     for (let i = 0; i < b.length; i++) {
       const t = i / sr;
       const wn = noise();
       const hp = wn - prev * 0.7;
       prev = wn;
-      const swoosh = hp * Math.sin(Math.min(1, t / 0.16) * Math.PI) * Math.exp(-t * 10) * 0.65;
-      const zing = Math.sin(2 * Math.PI * (2600 * Math.exp(-t * 12) + 420) * t) * Math.exp(-t * 14) * 0.55;
+      const f = 2400 * Math.exp(-t * 12) + 420;
+      const dtPhase = f / sr;
+      ph += dtPhase;
+      const swoosh = hp * Math.sin(Math.min(1, t / 0.16) * Math.PI) * Math.exp(-t * 10) * 0.62;
+      const zing = (Math.sin(ph * Math.PI * 2) * 0.42 + oscSaw(ph * 0.5, dtPhase * 0.5) * 0.18) * Math.exp(-t * 14);
       addSample(b, i, swoosh + zing, swoosh * 0.85 + zing * 1.1);
     }
-    writeWav(path.join(sfxDir, 'sfx_slash.wav'), b, 0.86);
+    writeSfxWav('sfx_slash.wav', b, 0.86, 0.024);
   }
 
-  // 14. sfx_beam (High-Power Plasma Laser Beam)
+  // 14. sfx_beam (High-Power Plasma Laser Beam — PolyBLEP anti-aliased)
   {
     const b = createStereoBuffer(0.62, sr);
     let ph1 = 0, ph2 = 0;
     for (let i = 0; i < b.length; i++) {
       const t = i / sr;
       const f = 540 * Math.exp(-t * 2.2) + 190 + Math.sin(t * 75) * 28;
-      ph1 += f / sr;
-      ph2 += (f * 1.503) / sr;
+      const dt1 = f / sr;
+      const dt2 = (f * 1.503) / sr;
+      ph1 += dt1;
+      ph2 += dt2;
       const env = (t < 0.03 ? t / 0.03 : 1) * Math.exp(-t * 3.8);
-      const s = (oscSaw(ph1) * 0.5 + oscSquare(ph2, 0.4) * 0.3 + noise() * 0.2) * env;
+      const s = (oscSaw(ph1, dt1) * 0.5 + oscSquare(ph2, 0.4, dt2) * 0.3 + noise() * 0.2) * env;
       addSample(b, i, s, s * 0.96);
     }
     applyStereoSpace(b, { delayMix: 0.12, reverbMix: 0.2 });
-    writeWav(path.join(sfxDir, 'sfx_beam.wav'), b, 0.88);
+    writeSfxWav('sfx_beam.wav', b, 0.88, 0.026);
   }
 
   // 15. sfx_super_eff ("효과가 굉장했다!")
@@ -906,16 +1004,16 @@ function renderAllSfx() {
     addSynthNote(b, 0.08, 0.24, 81, { vol: 0.34, voices: 3, wave: 'saw', cutoffStart: 5800, cutoffEnd: 2800 });
     addSynthNote(b, 0.16, 0.26, 86, { vol: 0.30, voices: 2, wave: 'tri' });
     applyStereoSpace(b, { delayMix: 0.15, reverbMix: 0.22 });
-    writeWav(path.join(sfxDir, 'sfx_super_eff.wav'), b, 0.86);
+    writeSfxWav('sfx_super_eff.wav', b, 0.86, 0.026);
   }
 
-  // 16. sfx_crit ("CRITICAL!")
+  // 16. sfx_crit ("CRITICAL!" — PolyBLEP square + 2-pole SVF)
   {
     const b = createStereoBuffer(0.45, sr);
     addKick(b, 0, 0.95);
     addSynthNote(b, 0.02, 0.16, 88, { vol: 0.32, voices: 3, wave: 'square', cutoffStart: 6200, cutoffEnd: 2400 });
     addSynthNote(b, 0.07, 0.22, 95, { vol: 0.30, voices: 2, wave: 'tri' });
-    writeWav(path.join(sfxDir, 'sfx_crit.wav'), b, 0.92);
+    writeSfxWav('sfx_crit.wav', b, 0.92, 0.026);
   }
 
   // 17. sfx_buff_heal
@@ -928,23 +1026,23 @@ function renderAllSfx() {
       });
     });
     applyStereoSpace(b, { delayMix: 0.18, reverbMix: 0.26 });
-    writeWav(path.join(sfxDir, 'sfx_buff_heal.wav'), b, 0.82);
+    writeSfxWav('sfx_buff_heal.wav', b, 0.82, 0.026);
   }
 
-  // 18. sfx_debuff_glitch
+  // 18. sfx_debuff_glitch (PolyBLEP + clean tail fade)
   {
     const b = createStereoBuffer(0.44, sr);
     let hold = 0;
     for (let i = 0; i < b.length; i++) {
       const t = i / sr;
       if (i % 14 === 0) {
-        const f = 520 - t * 750 + (Math.floor(t * 28) % 2 === 0 ? 180 : -90);
-        hold = oscSquare(t * Math.max(60, f), 0.35) * 0.65 + noise() * 0.35;
+        const f = Math.max(60, 520 - t * 750 + (Math.floor(t * 28) % 2 === 0 ? 180 : -90));
+        hold = oscSquare(t * f, 0.35, f / sr) * 0.65 + noise() * 0.35;
       }
       const s = hold * Math.exp(-t * 4.5);
       addSample(b, i, s, s * (i % 28 < 14 ? 1 : -0.7));
     }
-    writeWav(path.join(sfxDir, 'sfx_debuff_glitch.wav'), b, 0.80);
+    writeSfxWav('sfx_debuff_glitch.wav', b, 0.80, 0.026);
   }
 
   // 19. sfx_ko (System Shutdown + Data Shatter Explosion)
@@ -955,13 +1053,14 @@ function renderAllSfx() {
     for (let i = 0; i < b.length; i++) {
       const t = i / sr;
       const f = 460 * Math.exp(-t * 3.2) + 28;
-      ph += f / sr;
-      const down = (oscSaw(ph) * 0.55 + Math.sin(ph * Math.PI * 2) * 0.5) * Math.exp(-t * 1.9);
+      const dtPhase = f / sr;
+      ph += dtPhase;
+      const down = (oscSaw(ph, dtPhase) * 0.55 + Math.sin(ph * Math.PI * 2) * 0.5) * Math.exp(-t * 1.9);
       const shatter = noise() * Math.exp(-t * 3.8) * 0.65;
       addSample(b, i, down + shatter * 0.95, down + shatter * 1.05);
     }
     applyStereoSpace(b, { delayMix: 0.14, reverbMix: 0.3 });
-    writeWav(path.join(sfxDir, 'sfx_ko.wav'), b, 0.94);
+    writeSfxWav('sfx_ko.wav', b, 0.94, 0.030);
   }
 
   // 20. sfx_synergy (3vs3 Team Protocol Resonance: Ascending Fifth/Ninth Shimmer + Sub Swell)
@@ -1028,19 +1127,7 @@ function renderAllSfx() {
     }
 
     applyStereoSpace(b, { delaySec: 0.11, delayMix: 0.20, reverbMix: 0.30 });
-
-    // Smooth tail fade on the final 35ms to prevent end-of-buffer clicks
-    const fadeSamples = Math.floor(0.035 * sr);
-    for (let i = 0; i < fadeSamples; i++) {
-      const idx = b.length - fadeSamples + i;
-      if (idx >= 0) {
-        const g = 1 - (i + 1) / fadeSamples;
-        b.L[idx] *= g;
-        b.R[idx] *= g;
-      }
-    }
-
-    writeWav(path.join(sfxDir, 'sfx_synergy.wav'), b, 0.88);
+    writeSfxWav('sfx_synergy.wav', b, 0.88, 0.030);
   }
 }
 
