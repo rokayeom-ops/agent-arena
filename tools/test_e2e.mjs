@@ -221,7 +221,7 @@ async function run() {
       mobileBtnHidden: getComputedStyle(document.getElementById('btnBattleMenu')).display === 'none'
     })`);
 
-    assert.ok(desktopInfo.title.includes('v4.0'), `Expected v4.0 title, got ${desktopInfo.title}`);
+    assert.ok(desktopInfo.title.includes('v4.1'), `Expected v4.1 title, got ${desktopInfo.title}`);
     assert.equal(desktopInfo.overflowX, false, 'Desktop 1280x800 must have zero horizontal overflow');
     assert.equal(desktopInfo.rosterCount, 20, 'Desktop roster must show all 20 agents');
     assert.ok(desktopInfo.thumbSrcs.every(s => s && s.includes('/thumbs/') && s.endsWith('.webp')), 'Roster must use 1:1 WebP thumbs');
@@ -502,13 +502,125 @@ async function run() {
     assert.equal(afterInstall.hasPluginBtnCount, 1, 'Command dock must highlight upgraded skill with .has-plugin');
     assert.equal(afterInstall.pluginChipCount, 1, 'Command dock must display .sb-plugin-chip badge');
     await cdp.screenshot('08_desktop_plugin_installed_hud');
-    console.log('PASS [E2E 8/8]: In-battle MCP Plugin Hot-Plug (CP>=2 -> #pluginModal 3-draft -> Before/After preview -> Free Action install -> HUD chip) verified.');
+    console.log('PASS [E2E 8/9]: In-battle MCP Plugin Hot-Plug (CP>=2 -> #pluginModal 3-draft -> Before/After preview -> Free Action install -> HUD chip) verified.');
+
+    // ==================== 9. v4.1 POLISH GATE (ENEMY HUD CHIPS, 360px MODAL ABOVE-THE-FOLD, 844px ZERO-CLIP, 4-STEP TUTORIAL) ====================
+    // 9a) Verify Player & Enemy HUD persistent plugin chips on desktop
+    const hudChipsCheck = await cdp.eval(`(() => {
+      const a = window.__agentArenaApp;
+      a.store.battleState.fighters.enemy.plugins[0] = 'siphon_webhook';
+      a.hud.renderHud();
+      return {
+        playerHudChips: document.querySelectorAll('#playerHud .hud-plugin-chip').length,
+        enemyHudChips: document.querySelectorAll('#enemyHud .hud-plugin-chip').length
+      };
+    })()`);
+    assert.ok(hudChipsCheck.playerHudChips >= 1, 'Player HUD must display persistent .hud-plugin-chip');
+    assert.ok(hudChipsCheck.enemyHudChips >= 1, 'Enemy HUD must display persistent .hud-plugin-chip');
+    await cdp.screenshot('09_v41_desktop_enemy_hud_plugins');
+
+    // 9b) Verify 4-step Quick Tutorial includes CP & MCP Plugin slide
+    await cdp.eval(`document.getElementById('btnExitLobby').click();`);
+    await sleep(300);
+    await cdp.eval(`document.getElementById('btnTutorialLobby').click();`);
+    await sleep(200);
+    const tutCheck = await cdp.eval(`({
+      slides: document.querySelectorAll('#tutSteps .tut-slide').length,
+      dots: document.querySelectorAll('#tutDots .tdot').length,
+      hasPluginStep: document.getElementById('tutSteps')?.textContent?.includes('MCP')
+    })`);
+    assert.equal(tutCheck.slides, 4, 'Quick tutorial must have 4 steps');
+    assert.equal(tutCheck.dots, 4, 'Quick tutorial must have 4 dot indicators');
+    assert.equal(tutCheck.hasPluginStep, true, 'Quick tutorial must explain MCP plugins');
+    await cdp.eval(`document.getElementById('btnSkipTutorial').click();`);
+    await sleep(200);
+
+    // 9c) Mobile 360x780 #pluginModal STEP 1 + STEP 2 + Confirm ABOVE THE FOLD
+    await setViewport(360, 780, true);
+    await loadPage(`localStorage.setItem('aa_tutorial_seen', '1');`);
+    await cdp.eval(`(() => {
+      const a = window.__agentArenaApp;
+      a.store.mode = 'team3v3';
+      a.lobby.renderLobby();
+      document.getElementById('btnStartBattle').click();
+    })()`);
+    for (let i = 0; i < 40; i++) {
+      await sleep(200);
+      const idle = await cdp.eval(`(() => !window.__agentArenaApp.store.busy && !!window.__agentArenaApp.store.battleState)()`);
+      if (idle) break;
+    }
+    await cdp.eval(`(() => {
+      const a = window.__agentArenaApp;
+      a.store.battleState.cp.player = 2;
+      a.hud.renderHud();
+      a.hud.renderCommands(act => a.director.handleActiveAction(act));
+      document.getElementById('btnPlugin').click();
+    })()`);
+    await sleep(350);
+    await cdp.eval(`document.querySelector('#pluginSkillGrid .plugin-skill-card:not(:disabled)')?.click();`);
+    await sleep(200);
+    const mobPluginFold = await cdp.eval(`(() => {
+      const skillCards = [...document.querySelectorAll('#pluginSkillGrid .plugin-skill-card')];
+      const firstSkillRect = skillCards[0]?.getBoundingClientRect();
+      const lastSkillRect = skillCards[skillCards.length - 1]?.getBoundingClientRect();
+      const confirmRect = document.getElementById('btnConfirmPlugin').getBoundingClientRect();
+      const descVisible = !document.getElementById('pluginSelectedDesc')?.classList.contains('hidden');
+      return {
+        descVisible,
+        firstSkillTop: Math.round(firstSkillRect?.top || 999),
+        lastSkillBottom: Math.round(lastSkillRect?.bottom || 999),
+        confirmBottom: Math.round(confirmRect.bottom),
+        vh: window.innerHeight
+      };
+    })()`);
+    assert.equal(mobPluginFold.descVisible, true, 'Mobile 360px #pluginModal must show #pluginSelectedDesc');
+    assert.ok(mobPluginFold.firstSkillTop < 560, `Mobile 360px STEP 2 must be clearly visible above the fold (top=${mobPluginFold.firstSkillTop})`);
+    assert.ok(mobPluginFold.confirmBottom <= mobPluginFold.vh + 2, `Confirm button must fit viewport (${mobPluginFold.confirmBottom} <= ${mobPluginFold.vh})`);
+    await cdp.screenshot('10_v41_mobile_360_plugin_modal');
+    await cdp.eval(`document.getElementById('btnClosePluginModal').click();`);
+    await sleep(200);
+
+    // 9d) Landscape 844x390 3vs3 #btnGuard / #btnPlugin / #btnSwitch ZERO text clipping
+    await setViewport(844, 390, true);
+    await loadPage(`localStorage.setItem('aa_tutorial_seen', '1');`);
+    await cdp.eval(`(() => {
+      const a = window.__agentArenaApp;
+      a.store.mode = 'team3v3';
+      a.lobby.renderLobby();
+      document.getElementById('btnStartBattle').click();
+    })()`);
+    for (let i = 0; i < 40; i++) {
+      await sleep(200);
+      const idle = await cdp.eval(`(() => !window.__agentArenaApp.store.busy && !!window.__agentArenaApp.store.battleState)()`);
+      if (idle) break;
+    }
+    await cdp.eval(`(() => {
+      const a = window.__agentArenaApp;
+      a.store.battleState.cp.player = 2;
+      a.hud.renderHud();
+      a.hud.renderCommands(act => a.director.handleActiveAction(act));
+    })()`);
+    await sleep(250);
+    const landClip = await cdp.eval(`(() => {
+      const ids = ['btnGuard', 'btnPlugin', 'btnSwitch'];
+      const out = {};
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        out[id] = { sw: el.scrollWidth, cw: el.clientWidth, clipped: el.scrollWidth > el.clientWidth + 2 };
+      }
+      return out;
+    })()`);
+    assert.equal(landClip.btnGuard.clipped, false, `Landscape 844x390 #btnGuard must NOT clip text: ${JSON.stringify(landClip.btnGuard)}`);
+    assert.equal(landClip.btnPlugin.clipped, false, `Landscape 844x390 #btnPlugin must NOT clip text: ${JSON.stringify(landClip.btnPlugin)}`);
+    assert.equal(landClip.btnSwitch.clipped, false, `Landscape 844x390 #btnSwitch must NOT clip text: ${JSON.stringify(landClip.btnSwitch)}`);
+    await cdp.screenshot('11_v41_landscape_844_3v3_dock');
+    console.log('PASS [E2E 9/9]: v4.1 Polish Gate (Enemy HUD chips, 4-step Tutorial, 360px above-fold modal, 844px zero-clip 3v3 dock) verified.');
 
     assert.equal(consoleErrors.length, 0, `Console errors found: ${consoleErrors.join(' | ')}`);
     assert.equal(pageErrors.length, 0, `Page errors found: ${pageErrors.join(' | ')}`);
     assert.equal(failedRequests.length, 0, `Failed network requests: ${failedRequests.join(' | ')}`);
 
-    console.log('\nALL 8 E2E GATE SUITES PASSED! (0 console errors, 0 page errors, 0 failed network requests)');
+    console.log('\nALL 9 E2E GATE SUITES PASSED! (0 console errors, 0 page errors, 0 failed network requests)');
   } finally {
     if (cdp) cdp.close();
     if (chromeProc) try { chromeProc.kill(); } catch {}

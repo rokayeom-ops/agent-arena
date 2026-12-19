@@ -1,4 +1,4 @@
-const CACHE_NAME = 'agent-arena-v4.0';
+const CACHE_NAME = 'agent-arena-v4.1';
 
 const APP_SHELL = [
   './',

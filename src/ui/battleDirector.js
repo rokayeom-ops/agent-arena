@@ -2,7 +2,13 @@ import { TYPES, STATUSES } from '../data/types.js';
 import { AGENTS } from '../data/agents.js';
 import { AGENT_FLAVOR } from '../data/flavor.js';
 import { josa } from '../data/korean.js';
-import { PLUGIN_MAP, PLUGIN_INSTALL_COST, getEffectiveSkill } from '../data/plugins.js';
+import {
+  MAX_CP,
+  PLUGIN_MAP,
+  PLUGIN_INSTALL_COST,
+  canAttachPlugin,
+  getEffectiveSkill
+} from '../data/plugins.js';
 import { recordBattleOutcome, setTourneyBest } from '../engine/storage.js';
 import {
   createBattleState,
@@ -126,11 +132,10 @@ export class BattleDirector {
       this.store.tourney.carryHpRatio = 1.0;
       this.store.tourney.carryTkRatio = 1.0;
       this.store.tourney.maxHpBonusPct = (this.store.tourney.maxHpBonusPct || 0) + 15;
-      this.store.tourney.nextShield = false;
     } else if (reward === 'atk') {
       this.store.tourney.atkBonusPct += 12;
-      this.store.tourney.nextShield = false;
     } else if (reward === 'shield') {
+      this.store.tourney.prechargeCore = true;
       this.store.tourney.nextShield = true;
     }
     this.modals.closeResultModal();
@@ -154,7 +159,6 @@ export class BattleDirector {
     this.store.battleOutcomeRecorded = false;
     this.store.forcedSwitchPending = false;
     this.store.actingSide = null;
-    this.store.p1PendingAction = null;
     this.store.multiTurnMeta = null;
 
     this.lobby.setMobileDrawer('none');
@@ -178,7 +182,7 @@ export class BattleDirector {
         this.store.battleState = createTeamBattleState(this.store.playerTeamIds, this.store.enemyTeamIds);
       } else if (this.store.mode === 'tournament') {
         const oppId = this.store.tourney.opponents[this.store.tourney.round];
-        const usePrecharge = this.store.tourney.round > 0 && !!this.store.tourney.nextShield;
+        const usePrecharge = Boolean(this.store.tourney.prechargeCore);
         this.store.battleState = createBattleState(this.store.playerAgentId, oppId, {
           tourneyPrechargeCp: usePrecharge
         });
@@ -252,7 +256,6 @@ export class BattleDirector {
     this.store.tourney.active = false;
     this.store.forcedSwitchPending = false;
     this.store.actingSide = null;
-    this.store.p1PendingAction = null;
     this.store.multiTurnMeta = null;
 
     audio.playClick();
@@ -281,9 +284,7 @@ export class BattleDirector {
     const state = this.store.battleState;
     if (this.store.busy || !state || state.winner) return;
     const isMulti = this.store.mode === 'multi';
-    const side = isMulti
-      ? (this.store.p1PendingAction ? 'enemy' : (this.store.activeSide || 'player'))
-      : 'player';
+    const side = isMulti ? (this.store.activeSide || 'player') : 'player';
     const cp = Number(state.cp?.[side]) || 0;
     const installed = Number(state.pluginsInstalledCount?.[side]) || 0;
     const maxAllowed = getMaxPluginsAllowed(state);
@@ -296,7 +297,16 @@ export class BattleDirector {
       );
       return;
     }
-    ensurePluginDraft(state, side);
+    const draftIds = ensurePluginDraft(state, side) || [];
+    const fighter = state.fighters[side];
+    const hasPair = draftIds.some((pid) =>
+      fighter?.agent?.skills?.some((_, idx) => canAttachPlugin(fighter, idx, pid).ok)
+    );
+    if (!hasPair) {
+      audio.playError();
+      this.hud.setCaption('현재 출전 에이전트에 장착 가능한 플러그인 슬롯이 없습니다. (교체 필요)');
+      return;
+    }
     this.modals.openPluginModal(
       side,
       (targetSide, skillIdx, pluginId) => this.handlePluginInstall(targetSide, skillIdx, pluginId),
@@ -389,7 +399,7 @@ export class BattleDirector {
     this.store.activeSide = this.store.roundQueue.shift();
     const f = this.store.battleState.fighters[this.store.activeSide];
     const pTag = this.store.activeSide === 'player' ? '🔵 1P' : '🔴 2P';
-    const keyHint = this.store.activeSide === 'player' ? '[1~5]' : '[U·I·O·P·[ / 1~5]';
+    const keyHint = this.store.activeSide === 'player' ? '[1~5·P]' : '[U·I·O·P·[·]]';
     this.arena.setCameraPreset(this.store.activeSide === 'player' ? 'IDLE_BATTLE' : 'IDLE_BATTLE_P2');
     this.hud.renderHud();
     this.hud.renderCommands((act) => this.handleActiveAction(act));
@@ -436,16 +446,25 @@ export class BattleDirector {
       const effAct = getEffectiveSkill(actorF, action) || action;
       const mySpd = getStat(actorF, 'spd');
       const opSpd = getStat(oppF, 'spd');
+      const cpCount = Number(this.store.battleState.cp?.[side]) || 0;
+      const installedCount = Number(this.store.battleState.pluginsInstalledCount?.[side]) || 0;
+      const secondMoverWasHit = Boolean(this.store.multiTurnMeta.firstMoverHitTarget);
+      const secondMoverCpEligible = secondMoverWasHit && installedCount === 0 && cpCount < MAX_CP && (actorF.hp / Math.max(1, actorF.maxHp)) <= 0.80;
       const orderReason = actedFirst
         ? (this.store.battleState.turn === 1 && actorF.agent.passive.id === 'morning_brief'
           ? '☀️ 모닝 브리핑 선공'
           : mySpd > opSpd
             ? `⚡ SPD 우위 (${mySpd} > ${opSpd})`
             : `🎲 동속 선공 (SPD ${mySpd})`)
-        : '🔥 후공 리액션 (+10% · +1 CP)';
+        : secondMoverCpEligible
+          ? '🔥 후공 반격 (+8% · +1 CP)'
+          : secondMoverWasHit
+            ? '🔥 후공 반격 (+8%)'
+            : '⚡ 후공 행동';
       const isCounter = Boolean(
-        actorF.guardCounterReady ||
-        (isSecondMover && (this.store.multiTurnMeta.firstMoverHitTarget || effAct.pluginId === 'guardrail_counter'))
+        effAct.kind !== 'guard' &&
+        effAct.kind !== 'switch' &&
+        (actorF.guardCounterReady || (isSecondMover && (secondMoverWasHit || effAct.pluginId === 'guardrail_counter')))
       );
       this.hud.showActionCallout(side, `${actedFirst ? '1ST' : '2ND'} · ${orderReason}`, actorF.agent, effAct, { isCounter });
 
@@ -483,7 +502,12 @@ export class BattleDirector {
       if (this.store.battleState.winner) {
         await this._showResult();
       } else if (this.store.roundQueue.length > 0) {
-        this._promptNextMultiPlayer();
+        const secondSide = this.store.roundQueue[0];
+        if (secondSide && this.store.battleState.fighters[secondSide]?.hp > 0 && !this.store.battleState.winner) {
+          this._promptNextMultiPlayer();
+        } else {
+          this._beginMultiRound();
+        }
       } else {
         this._beginMultiRound();
       }
@@ -547,8 +571,9 @@ export class BattleDirector {
         const isSecondMover = i === 1;
         const orderTag = i === 0 ? `1ST · ${reasonFirst}` : `2ND · ${reasonSecond}`;
         const isCounter = Boolean(
-          actorF.guardCounterReady ||
-          (isSecondMover && (turnMeta.firstMoverHitTarget || effAct.pluginId === 'guardrail_counter'))
+          effAct.kind !== 'guard' &&
+          effAct.kind !== 'switch' &&
+          (actorF.guardCounterReady || (isSecondMover && (turnMeta.firstMoverHitTarget || effAct.pluginId === 'guardrail_counter')))
         );
 
         this.hud.showActionCallout(side, orderTag, actorAgent, effAct, { isCounter });
@@ -580,12 +605,13 @@ export class BattleDirector {
 
         turnSummaryParts.push(this.hud.formatActionSummaryChip(side, actorAgent.name, act, evs));
 
-        const nextSide = order[1];
-        const nextQueuedFighterFainted =
-          (nextSide === 'player' && playerNeedsForcedSwitch) ||
-          (nextSide === 'enemy' && enemyFaintedThisTurn) ||
-          (nextSide && this.store.battleState.fighters[nextSide].hp <= 0);
-        if (this.store.battleState.winner || playerNeedsForcedSwitch || (i === 0 && nextQueuedFighterFainted)) {
+        const secondSide = order[1];
+        const secondSideFainted =
+          (secondSide === 'player' && playerNeedsForcedSwitch) ||
+          (secondSide === 'enemy' && enemyFaintedThisTurn) ||
+          !(secondSide && this.store.battleState.fighters[secondSide]?.hp > 0);
+        const canContinueToSecond = i === 0 && !this.store.battleState.winner && !secondSideFainted;
+        if (this.store.battleState.winner || (i === 0 && !canContinueToSecond)) {
           if (!(await this._sleep(Math.max(260, 360 / this.store.speedMult), sid, signal))) return;
           this.hud.hideActionCallout();
           break;
@@ -768,9 +794,10 @@ export class BattleDirector {
     }
 
     if (ev.type === 'SUPPORT_RESOLVE') {
-      audio.playBuff(ev.target || ev.side);
+      const isSelfSupport = ev.vfx === 'BUFF_AURA' || ev.vfx === 'SHIELD_DOME';
+      audio.playBuff(isSelfSupport ? ev.side : (ev.target || ev.side));
       const start = this.arena.getSocketWorldPos(ev.side, 'center');
-      const target = this.arena.getSocketWorldPos(ev.target, 'center');
+      const target = isSelfSupport ? start : this.arena.getSocketWorldPos(ev.target, 'center');
       const vfxOpts = ev.pluginColorHex ? { pluginColorHex: ev.pluginColorHex } : null;
       if (typeof this.arena.playSkillVfx === 'function') {
         this.arena.playSkillVfx(ev.vfx, ev.vfxType, start, target, sp, vfxOpts);
@@ -796,9 +823,9 @@ export class BattleDirector {
         : this.arena.vfx.playSkillVfx(ev.vfx, ev.vfxType, start, end, sp, vfxOpts);
       if (isUlt && ev.vfx !== 'ULT_CINEMATIC') {
         if (typeof this.arena.playSkillVfx === 'function') {
-          this.arena.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp, vfxOpts);
+          this.arena.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp);
         } else {
-          this.arena.vfx.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp, vfxOpts);
+          this.arena.vfx.playSkillVfx('ULT_CINEMATIC', ev.vfxType, start, end, sp);
         }
       }
       if (!(await this._sleep(Math.max(200, Math.min(340, vfxDur * 520) / sp), sid, signal))) return;
@@ -1071,9 +1098,33 @@ export class BattleDirector {
     }
 
     const activeSynergies = m === 'team3v3' ? (state.synergies?.player || []) : null;
-    const installedPlugins = (state.installedPluginIds?.player || [])
+    const winnerPluginIds = m === 'multi'
+      ? (state.installedPluginIds?.[state.winner] || [])
+      : (state.installedPluginIds?.player || []);
+    const installedPlugins = winnerPluginIds
       .map(id => PLUGIN_MAP[id])
       .filter(Boolean);
+
+    const pluginsBoxEl = document.getElementById('resultPluginsBox');
+    if (pluginsBoxEl) {
+      if (installedPlugins.length > 0) {
+        const labelPrefix = m === 'multi'
+          ? (p1Won ? '🔵 1P 장착 MCP 플러그인' : '🔴 2P 장착 MCP 플러그인')
+          : '🔌 장착 MCP 플러그인';
+        pluginsBoxEl.innerHTML = `
+          <div class="rp-title">${labelPrefix}</div>
+          <div class="rp-chips">
+            ${installedPlugins.map((pl) =>
+              `<span class="rp-chip" style="--plugin-col:${pl.color};border-color:${pl.color}99;color:${pl.glow};background:${pl.color}22;" title="${escapeHtml(pl.desc)}">${pl.icon} ${escapeHtml(pl.name)} <small>${escapeHtml(pl.badge)}</small></span>`
+            ).join('')}
+          </div>
+        `;
+        pluginsBoxEl.classList.remove('hidden');
+      } else {
+        pluginsBoxEl.classList.add('hidden');
+        pluginsBoxEl.innerHTML = '';
+      }
+    }
 
     this.store.lastResultPayload = {
       modeLabel,

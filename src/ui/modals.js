@@ -223,7 +223,9 @@ export class ModalsController {
   }
 
   renderTutorialStep() {
-    document.querySelectorAll('#tutSteps .tut-slide').forEach((el, idx) => {
+    const slides = document.querySelectorAll('#tutSteps .tut-slide');
+    const totalSteps = Math.max(1, slides.length);
+    slides.forEach((el, idx) => {
       el.classList.toggle('hidden', idx !== this.store.tutStep);
     });
     document.querySelectorAll('#tutDots .tdot').forEach((el, idx) => {
@@ -231,7 +233,7 @@ export class ModalsController {
     });
     const nextBtn = document.getElementById('btnTutNext');
     if (nextBtn) {
-      nextBtn.textContent = this.store.tutStep < 2 ? '다음 ▶' : '🚀 바로 시작하기!';
+      nextBtn.textContent = this.store.tutStep < totalSteps - 1 ? '다음 ▶' : '🚀 바로 시작하기!';
     }
   }
 
@@ -459,6 +461,20 @@ export class ModalsController {
       }
     }
 
+    // Mobile Portrait Selected Draft Plugin Summary (1-2 crisp lines right under STEP 1)
+    const selectedDescEl = document.getElementById('pluginSelectedDesc');
+    if (selectedDescEl) {
+      const selPlugin = selectedPluginId ? PLUGIN_MAP[selectedPluginId] : null;
+      if (selPlugin) {
+        selectedDescEl.style.setProperty('--plugin-col', selPlugin.color);
+        selectedDescEl.innerHTML = `<strong style="color:${selPlugin.glow};">${selPlugin.icon} ${escapeHtml(selPlugin.name)}</strong>: ${escapeHtml(selPlugin.desc)} <span class="psd-rule">(${escapeHtml(selPlugin.ruleText)})</span>`;
+        selectedDescEl.classList.remove('hidden');
+      } else {
+        selectedDescEl.classList.add('hidden');
+        selectedDescEl.innerHTML = '';
+      }
+    }
+
     // STEP 2: 4 Active Fighter Skill Slots
     const skillEl = document.getElementById('pluginSkillGrid');
     if (skillEl) {
@@ -517,7 +533,9 @@ export class ModalsController {
       if (validSelection) {
         const plugin = PLUGIN_MAP[selectedPluginId];
         const skill = fighter.agent.skills[selectedSkillIdx];
-        const diff = getPluginPreviewDiff(fighter, selectedSkillIdx, selectedPluginId);
+        const diff = getPluginPreviewDiff(fighter, selectedSkillIdx, selectedPluginId, {
+          isAlternating2P: this.store.mode === 'multi'
+        });
         const tagsHtml = (diff.summaryTags || []).map((tag) =>
           `<span class="plugin-diff-chip">${escapeHtml(tag)}</span>`
         ).join('');
@@ -881,7 +899,8 @@ export class ModalsController {
     });
     document.getElementById('btnTutNext')?.addEventListener('click', () => {
       audio.playClick();
-      if (this.store.tutStep < 2) {
+      const totalSteps = Math.max(1, document.querySelectorAll('#tutSteps .tut-slide').length);
+      if (this.store.tutStep < totalSteps - 1) {
         this.store.tutStep += 1;
         this.renderTutorialStep();
       } else {

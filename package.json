@@ -1,6 +1,6 @@
 {
   "name": "agent-arena",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "AGENT ARENA — 20종 AI 에이전트 3D 턴제 전략 배틀 게임",
   "type": "module",
   "private": true,

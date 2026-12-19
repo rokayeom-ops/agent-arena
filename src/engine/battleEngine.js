@@ -87,7 +87,7 @@ export function createFighter(agentId, side) {
     agent: tpl,
     hp: maxHp,
     maxHp,
-    tk: Math.round(tpl.stats.tk * 0.38),
+    tk: Math.round(tpl.stats.tk * 0.42),
     maxTk: tpl.stats.tk,
     baseAtk: tpl.stats.atk,
     baseDef: tpl.stats.def,
@@ -484,6 +484,65 @@ export function ensurePluginDraft(state, side) {
   return state.pluginDrafts[side];
 }
 
+function revalidatePluginDraftForActiveFighter(state, side) {
+  if (!state || !state.fighters?.[side]) return [];
+  if (!state.pluginDrafts) state.pluginDrafts = { player: [], enemy: [] };
+  const fighter = state.fighters[side];
+  const installedSet = new Set(state.installedPluginIds?.[side] || []);
+  const currentDraft = state.pluginDrafts[side] || [];
+  const kept = currentDraft.filter(pid =>
+    !installedSet.has(pid) &&
+    Boolean(PLUGIN_MAP[pid]) &&
+    fighter.agent.skills.some((_, idx) => canAttachPlugin(fighter, idx, pid).ok)
+  );
+
+  const canDraft = (state.cp?.[side] || 0) >= PLUGIN_INSTALL_COST &&
+    (state.pluginsInstalledCount?.[side] || 0) < getMaxPluginsAllowed(state);
+  if (!canDraft) {
+    state.pluginDrafts[side] = kept;
+    return kept;
+  }
+
+  if (kept.length < 3) {
+    const keptSet = new Set(kept);
+    const remaining = PLUGINS.filter(p =>
+      !installedSet.has(p.id) &&
+      !keptSet.has(p.id) &&
+      fighter.agent.skills.some((_, idx) => canAttachPlugin(fighter, idx, p).ok)
+    );
+    const pool = [...remaining];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(nextStateRandom(state) * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    while (kept.length < 3 && pool.length > 0) {
+      kept.push(pool.shift().id);
+    }
+  }
+
+  state.pluginDrafts[side] = kept;
+  return kept;
+}
+
+export function hasAttachablePluginInDraft(state, side) {
+  if (!state || state.winner || !state.fighters?.[side]) return false;
+  if ((state.cp?.[side] || 0) < PLUGIN_INSTALL_COST) return false;
+  if ((state.pluginsInstalledCount?.[side] || 0) >= getMaxPluginsAllowed(state)) return false;
+  const draft = state.pluginDrafts?.[side] || [];
+  if (draft.length === 0) return false;
+  const fighter = state.fighters[side];
+  const skills = fighter.agent?.skills || [];
+  for (let d = 0; d < draft.length; d++) {
+    const pid = draft[d];
+    for (let s = 0; s < skills.length; s++) {
+      if (canInstallPlugin(state, side, s, pid).ok) return true;
+    }
+  }
+  return false;
+}
+
 export function canInstallPlugin(state, side, skillIdx, pluginId) {
   if (!state || !state.fighters?.[side]) return { ok: false, reason: '유효하지 않은 전투 상태' };
   if (state.winner) return { ok: false, reason: '이미 종료된 전투' };
@@ -574,6 +633,7 @@ export function switchFighter(state, side, newIdx) {
   // Clear temporary turn-only flags on outgoing
   outgoing.guarding = false;
   outgoing.usedGuardLastTurn = false;
+  outgoing.guardCounterReady = false;
 
   // Dispatch onSwitchOut passive hook (e.g. GitHub Copilot 3vs3 tag-out gift)
   let giftNote = '';
@@ -600,9 +660,7 @@ export function switchFighter(state, side, newIdx) {
   }
   incoming.enteredOnce = true;
 
-  if ((state.cp?.[side] || 0) >= PLUGIN_INSTALL_COST && (state.pluginDrafts?.[side]?.length || 0) === 0) {
-    ensurePluginDraft(state, side);
-  }
+  revalidatePluginDraftForActiveFighter(state, side);
 
   return events;
 }
@@ -631,12 +689,17 @@ export function canUseAction(fighter, action) {
     if (fighter.usedGuardLastTurn) return { ok: false, reason: '연속 방어 불가' };
     return { ok: true };
   }
-  const baseCost = action.baseCost != null ? action.baseCost : (action.cost || 0);
+  const eff = getEffectiveSkill(fighter, action) || action;
+  const baseCost = eff.baseCost != null ? eff.baseCost : (action.baseCost != null ? action.baseCost : (action.cost || 0));
   if (fighter.debuff?.id === 'BLOCKED' && baseCost >= 30) {
     return { ok: false, reason: '🔒 접근 차단 (30 TK↑ 봉인)' };
   }
-  const cost = getEffectiveSkillCost(fighter, action);
+  const cost = getEffectiveSkillCost(fighter, eff);
   if (fighter.tk < cost) {
+    // Allow Skill 0 / 0-TK basic fallback when overclock_burst raises cost above remaining TK (prevents 2P/3v3 soft-lock)
+    if ((eff.skillIdx === 0 || baseCost === 0) && eff.pluginId === 'overclock_burst') {
+      return { ok: true };
+    }
     return { ok: false, reason: `토큰 부족 (${cost} TK 필요)` };
   }
   return { ok: true };
@@ -738,18 +801,23 @@ function computeAttackParams(state, actor, target, action, actedFirst, { preview
     basePower *= (1 + actor.synergyBonuses.skillPowerPct / 100);
   }
 
-  // v4.0 Unified Second-Mover Counter Bonus (+10% on momentum reaction), Guard Counter Bonus & Conditional Plugin Damage
+  // v4.1 Honest Second-Mover Counter Bonus (+3%), Local 2P turbo_priority (+15%), Guard Counter Bonus & Conditional Plugin Damage
+  if (state.isAlternating2P && action.pluginId === 'turbo_priority') {
+    basePower *= 1.15;
+  }
   if (isSecondMover && firstMoverHitTarget) {
-    basePower *= 1.10;
+    basePower *= 1.03;
   }
   if (isSecondMover && action.pluginId === 'guardrail_counter') {
-    basePower *= (1 + (action.plugin?.effects?.secondMoverPowerPct || 30) / 100);
+    const basePct = action.plugin?.effects?.basePowerPct ?? 16;
+    const addPct = action.plugin?.effects?.secondMoverPowerPct ?? 12;
+    basePower *= (1 + (basePct + addPct) / 100) / (1 + basePct / 100);
   }
   if (actor.guardCounterReady) {
     basePower *= 1.15;
   }
   if (action.pluginId === 'glitch_payload' && target.debuff) {
-    basePower *= (1 + (action.plugin?.effects?.debuffedPowerPct || 26) / 100);
+    basePower *= (1 + (action.plugin?.effects?.debuffedPowerPct ?? 26) / 100);
   }
 
   basePower *= actor.nextBoost;
@@ -796,10 +864,14 @@ export function calculateDamagePreview(state, actor, target, rawSkill, opts = {}
     const copyPluginId = action.pluginId;
     const copyPlugin = action.plugin;
     const copyPowerMult = copyPluginId === 'turbo_priority'
-      ? (1 + (((action.basePriority || 0) >= 1 ? (copyPlugin?.effects?.alreadyPriorityPowerPct || 14) : (copyPlugin?.effects?.powerPct || 6)) / 100))
+      ? (1 + (((action.basePriority || 0) >= 1 ? (copyPlugin?.effects?.alreadyPriorityPowerPct ?? 6) : (copyPlugin?.effects?.powerPct ?? 0)) / 100))
       : copyPluginId === 'prompt_cache'
-        ? (1 + ((copyPlugin?.effects?.powerPct || 14) / 100))
-        : 1.0;
+        ? (1 + ((copyPlugin?.effects?.powerPct ?? 18) / 100))
+        : copyPluginId === 'guardrail_counter'
+          ? (1 + ((copyPlugin?.effects?.basePowerPct ?? 16) / 100))
+          : copyPluginId === 'glitch_payload'
+            ? (1 + ((copyPlugin?.effects?.basePowerPct ?? 8) / 100))
+            : 1.0;
     if (target.lastAttackSkill) {
       action = {
         ...target.lastAttackSkill,
@@ -824,7 +896,7 @@ export function calculateDamagePreview(state, actor, target, rawSkill, opts = {}
   const isSecondMover = opts.isSecondMover != null ? Boolean(opts.isSecondMover) : !actedFirst;
   const firstMoverHitTarget = opts.firstMoverHitTarget != null
     ? Boolean(opts.firstMoverHitTarget)
-    : (isSecondMover && (state.pluginsInstalledCount?.[actor.side] || 0) === 0);
+    : isSecondMover;
 
   const { sureHit, hitChance } = resolveHitChance(state, actor, target, action);
   const params = computeAttackParams(state, actor, target, action, actedFirst, { previewMode: true, isSecondMover, firstMoverHitTarget });
@@ -944,6 +1016,8 @@ export function applyOpeningPassives(state) {
     }
     f.enteredOnce = true;
   }
+  ensurePluginDraft(state, 'player');
+  ensurePluginDraft(state, 'enemy');
   return events;
 }
 
@@ -995,7 +1069,7 @@ function tryApplyDebuff(state, target, debuffId, chance, events, opts = {}) {
     if (ch?.chance != null) effChance = ch.chance;
   }
   if (target.synergyBonuses?.statusResist > 0) effChance *= (1 - target.synergyBonuses.statusResist);
-  if (opts.secondMoverResist) effChance *= 0.85;
+  if (opts.secondMoverResist) effChance *= 0.90;
   if (nextStateRandom(state) > effChance) return;
 
   if (hook?.onReceiveStatus) {
@@ -1096,7 +1170,7 @@ export function resolveActionOrderDetailed(state, playerAction, enemyAction) {
     return {
       order: [first, second],
       reasonFirst: prioLabel(firstAct, firstHook),
-      reasonSecond: '🔥 후공 리액션 (+10% · +1 CP)'
+      reasonSecond: '🔥 후공 반격 (+3%)'
     };
   }
 
@@ -1110,7 +1184,7 @@ export function resolveActionOrderDetailed(state, playerAction, enemyAction) {
     return {
       order: [first, second],
       reasonFirst: `⚡ SPD 우위 (${fast} > ${slow})`,
-      reasonSecond: `🔥 후공 리액션 (SPD ${slow} · +10%)`
+      reasonSecond: `🔥 후공 반격 (SPD ${slow} · +3%)`
     };
   }
 
@@ -1119,7 +1193,7 @@ export function resolveActionOrderDetailed(state, playerAction, enemyAction) {
   return {
     order: [first, second],
     reasonFirst: `🎲 동속 선공 (SPD ${pSpd})`,
-    reasonSecond: `🔥 후공 리액션 (동속 ${pSpd} · +10%)`
+    reasonSecond: `🔥 후공 반격 (동속 ${pSpd} · +3%)`
   };
 }
 
@@ -1217,10 +1291,14 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
     const copyPlugin = action.plugin;
     const copySkillIdx = action.skillIdx;
     const copyPowerMult = copyPluginId === 'turbo_priority'
-      ? (1 + (((action.basePriority || 0) >= 1 ? (copyPlugin?.effects?.alreadyPriorityPowerPct || 14) : (copyPlugin?.effects?.powerPct || 6)) / 100))
+      ? (1 + (((action.basePriority || 0) >= 1 ? (copyPlugin?.effects?.alreadyPriorityPowerPct ?? 6) : (copyPlugin?.effects?.powerPct ?? 0)) / 100))
       : copyPluginId === 'prompt_cache'
-        ? (1 + ((copyPlugin?.effects?.powerPct || 14) / 100))
-        : 1.0;
+        ? (1 + ((copyPlugin?.effects?.powerPct ?? 18) / 100))
+        : copyPluginId === 'guardrail_counter'
+          ? (1 + ((copyPlugin?.effects?.basePowerPct ?? 16) / 100))
+          : copyPluginId === 'glitch_payload'
+            ? (1 + ((copyPlugin?.effects?.basePowerPct ?? 8) / 100))
+            : 1.0;
     if (target.lastAttackSkill) {
       const cleanName = target.lastAttackSkill.name.replace(/^\[복제\]\s*/, '');
       action = {
@@ -1257,7 +1335,7 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
     message: `${actor.agent.name}의 【${action.name}】!${copiedNote}`
   });
 
-  // v4.0 Plugin: mirror_sandbox (up to 2 uses per battle on that skill -> cleanse + approval)
+  // v4.1 Plugin: mirror_sandbox (up to 2 uses per battle on that skill -> cleanse + approval + 6% HP rollback heal)
   if (action.pluginId === 'mirror_sandbox' && action.skillIdx >= 0) {
     if (!actor.pluginUses) actor.pluginUses = {};
     const used = actor.pluginUses[action.skillIdx] || 0;
@@ -1265,10 +1343,17 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
       actor.pluginUses[action.skillIdx] = used + 1;
       applyCleanse(actor, events, '샌드박스 실드로 정화되었다');
       actor.approval = true;
+      const sbHealPct = action.plugin?.effects?.healPct ?? 6;
+      let actualSbHeal = 0;
+      if (sbHealPct > 0 && actor.hp > 0 && actor.hp < actor.maxHp) {
+        const healAmt = Math.round(actor.maxHp * (sbHealPct / 100));
+        actualSbHeal = Math.min(healAmt, actor.maxHp - actor.hp);
+        actor.hp += actualSbHeal;
+      }
       events.push({
         type: 'INFO',
         side,
-        message: `🔄 ${actor.agent.name}의 [샌드박스 실드] 발동! 🛡️ 승인 대기 획득 (${actor.pluginUses[action.skillIdx]}/2)`
+        message: `🔄 ${actor.agent.name}의 [샌드박스 실드] 발동! 🛡️ 승인 대기${actualSbHeal > 0 ? ` + HP +${actualSbHeal}` : ''} (${actor.pluginUses[action.skillIdx]}/2)`
       });
     }
   }
@@ -1292,7 +1377,9 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
     if (fx.selfApproval) actor.approval = true;
     if (fx.selfRegen) actor.regen = { ...fx.selfRegen };
 
-    const extraCounterHealPct = (isSecondMover && action.pluginId === 'guardrail_counter') ? 10 : 0;
+    const extraCounterHealPct = (isSecondMover && action.pluginId === 'guardrail_counter')
+      ? (action.plugin?.effects?.secondMoverSupportHealPct ?? 12)
+      : 0;
     const totalHealPct = (fx.selfHealPct || 0) + extraCounterHealPct;
     if (totalHealPct > 0) {
       const heal = Math.round(actor.maxHp * (totalHealPct / 100));
@@ -1301,7 +1388,7 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
       events.push({ type: 'HEAL', side, amount: actual, message: `${actor.agent.name}의 HP가 +${actual} 회복되었다!` });
     }
     if (action.pluginId === 'guardrail_counter') {
-      addMod(actor, 'def', action.plugin?.effects?.postDefBuffPct || 20, action.plugin?.effects?.postDefBuffTurns || 1);
+      addMod(actor, 'def', action.plugin?.effects?.postDefBuffPct ?? 20, action.plugin?.effects?.postDefBuffTurns ?? 2);
       if (isSecondMover && state.counterActionTriggered) {
         state.counterActionTriggered[side] = true;
       }
@@ -1383,7 +1470,7 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
     applyDispel(target, events, '팩트체크로 제거되었다');
   }
 
-  const firstMoverHitTarget = hasTurnMeta ? Boolean(turnMeta?.firstMoverHitTarget) : isSecondMover;
+  const firstMoverHitTarget = hasTurnMeta ? Boolean(turnMeta?.firstMoverHitTarget) : false;
   const params = computeAttackParams(state, actor, target, action, actedFirst, {
     previewMode: false,
     isSecondMover,
@@ -1464,7 +1551,7 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
     intensity: action.intensity || 'medium',
     pluginId: action.pluginId || null,
     pluginColorHex: action.plugin?.hex || null,
-    isCounter: Boolean(isCounterHit || isSecondMover),
+    isCounter: Boolean(isCounterHit),
     hits: hitResults,
     totalDamage: totalDealt,
     typeMult: params.typeMult,
@@ -1496,7 +1583,15 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
     addMod(actor, k, fx.selfStat2[k], fx.selfStat2.turns);
   }
   if (action.pluginId === 'guardrail_counter' && actor.hp > 0) {
-    addMod(actor, 'def', action.plugin?.effects?.postDefBuffPct || 20, action.plugin?.effects?.postDefBuffTurns || 1);
+    addMod(actor, 'def', action.plugin?.effects?.postDefBuffPct ?? 20, action.plugin?.effects?.postDefBuffTurns ?? 2);
+  }
+  if (state.isAlternating2P && action.pluginId === 'turbo_priority' && actor.hp > 0) {
+    addMod(actor, 'spd', 25, 2);
+    events.push({
+      type: 'INFO',
+      side,
+      message: `⚡ ${actor.agent.name}의 [인터럽트 훅] 발동! 2턴간 SPD +25%!`
+    });
   }
   if (action.pluginId === 'siphon_webhook' && totalDealt > 0) {
     const lsPct = (action.plugin?.effects?.lifestealPct || 20) / 100;
@@ -1586,12 +1681,17 @@ export function executeSingleAction(state, side, rawAction, actedFirstOrMeta = f
       });
     }
 
-    // v4.0 Second-Mover Momentum: 1st mover hits surviving target -> +1 CP & +10% counter reaction (opening comeback until 1st plugin installed)
-    if (totalDealt > 0 && actedFirst && !isSecondMover && !(turnMeta && turnMeta.secondMoverCpAwarded)) {
+    // v4.1 Honest Second-Mover Momentum:
+    // Always grant +8% counter reaction on surviving a 1st-mover hit (every turn),
+    // while awarding +1 CP catch-up ONLY before 1st plugin AND on a real chunk (remaining HP <= 82% or dmg >= 18% maxHp).
+    if (totalDealt > 0 && actedFirst && !isSecondMover) {
+      if (turnMeta) {
+        turnMeta.firstMoverHitTarget = true;
+      }
       const needsFirstPluginBoost = (state.pluginsInstalledCount?.[oppSide] || 0) === 0;
-      if (needsFirstPluginBoost) {
+      const tookRealChunk = (target.hp <= Math.round(target.maxHp * 0.72)) || (totalDealt >= Math.round(target.maxHp * 0.28));
+      if (needsFirstPluginBoost && tookRealChunk && !(turnMeta && turnMeta.secondMoverCpAwarded)) {
         if (turnMeta) {
-          turnMeta.firstMoverHitTarget = true;
           turnMeta.secondMoverCpAwarded = true;
         }
         const prevCp = state.cp[oppSide] || 0;
@@ -1853,12 +1953,14 @@ export function resolveTurn(state, playerAction, enemyAction, opts = {}) {
 
   const orderInfo = resolveActionOrderDetailed(state, playerAction, enemyAction);
   const { order } = orderInfo;
+  const secondSide = order[1];
   const turnMeta = { firstMoverHitTarget: false, secondMoverCpAwarded: false };
-  let fainted = false;
+  let secondMoverFainted = false;
 
   for (let i = 0; i < order.length; i++) {
     if (state.winner) break;
     const side = order[i];
+    if (i === 1 && (secondMoverFainted || state.fighters[side].hp <= 0)) break;
     if (state.fighters[side].hp <= 0) continue;
     const action = side === 'player' ? playerAction : enemyAction;
     const evs = executeSingleAction(state, side, action, {
@@ -1868,7 +1970,9 @@ export function resolveTurn(state, playerAction, enemyAction, opts = {}) {
     });
     for (let k = 0; k < evs.length; k++) {
       events.push(evs[k]);
-      if (evs[k].type === 'FAINT') fainted = true;
+      if (evs[k].type === 'FAINT' && evs[k].side === secondSide) {
+        secondMoverFainted = true;
+      }
     }
     if (state.isTeam3v3 && typeof opts.autoSwitch === 'function') {
       for (const sd of ['player', 'enemy']) {
@@ -1881,7 +1985,7 @@ export function resolveTurn(state, playerAction, enemyAction, opts = {}) {
         }
       }
     }
-    if (fainted) break;
+    if (i === 0 && (secondMoverFainted || state.fighters[secondSide].hp <= 0)) break;
   }
 
   if (!state.winner) {

@@ -1,5 +1,6 @@
 import { STATUSES } from '../data/types.js';
 import { josa } from '../data/korean.js';
+import { MAX_CP } from '../data/plugins.js';
 
 /**
  * Declarative Passive Hook Registry for all 20 AGENT ARENA agents.
@@ -128,6 +129,24 @@ export const PASSIVE_HOOKS = {
 
   // 06. Claude Duet & Cowork
   morning_brief: {
+    onBattleStart({ state, fighter, side, events }) {
+      if (fighter.enteredOnce) return;
+      if (!state.cp) state.cp = { player: 0, enemy: 0 };
+      const prevCp = state.cp[side] || 0;
+      const nextCp = Math.min(MAX_CP, prevCp + 1);
+      const gained = nextCp - prevCp;
+      state.cp[side] = nextCp;
+      if (gained > 0) {
+        events.push({
+          type: 'CP_GAIN',
+          side,
+          amount: gained,
+          cp: nextCp,
+          reason: 'morning_brief',
+          message: `☀️ ${fighter.agent.name}의 [모닝 브리핑] 발동! 개전 +1 CP (${nextCp}/${MAX_CP}) 확보!`
+        });
+      }
+    },
     onTurnOrderPriority({ state }) {
       if (state.turn === 1) {
         return { bonus: 10, label: '☀️ 모닝 브리핑 선공' };

@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <title>AGENT ARENA v4.0 — 20종 AI 에이전트 3D 배틀</title>
+  <title>AGENT ARENA v4.1 — 20종 AI 에이전트 3D 배틀</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230a1022'/><text x='32' y='35' dominant-baseline='middle' text-anchor='middle' font-size='40'>⚡</text></svg>" />
   <link rel="stylesheet" href="./styles.css" />
@@ -56,7 +56,7 @@
     <section id="lobbyScreen" class="screen">
       <header class="lobby-header">
         <div class="brand">
-          <span class="brand-badge">3D PROTOCOL BATTLE v4.0</span>
+          <span class="brand-badge">3D PROTOCOL BATTLE v4.1</span>
           <h1>AGENT ARENA</h1>
         </div>
         <div class="mode-switcher" id="modeSwitcher">
@@ -286,6 +286,7 @@
           <div class="plugin-modal-meta" id="pluginModalMeta"></div>
           <div class="plugin-step-label">STEP 1 · 드래프트 플러그인 1개 선택 (3택1 · 턴 소모 없음)</div>
           <div class="plugin-draft-grid" id="pluginDraftGrid"></div>
+          <div class="plugin-selected-desc hidden" id="pluginSelectedDesc"></div>
           <div class="plugin-step-label">STEP 2 · 강화할 스킬 슬롯 선택 (영구 변형)</div>
           <div class="plugin-skill-grid" id="pluginSkillGrid"></div>
           <div class="plugin-preview-bar hidden" id="pluginPreviewBar"></div>
@@ -303,6 +304,7 @@
         <div class="result-banner" id="resultBanner">VICTORY</div>
         <div class="result-sub" id="resultSub"></div>
         <div class="result-stats" id="resultStats"></div>
+        <div class="result-plugins-box hidden" id="resultPluginsBox"></div>
         <!-- Tournament Round Clear Reward (3-Pick-1) -->
         <div class="tourney-reward-box hidden" id="tourneyRewardBox">
           <div class="tr-title">🎁 라운드 클리어 보상 (1개 선택 후 다음 라운드 진출)</div>
@@ -317,7 +319,7 @@
             </button>
             <button class="tr-btn" data-reward="shield">
               <strong>🔌 프리차지 코어</strong>
-              <span>개전 +1 CP · 🛡️ 승인 대기</span>
+              <span>매 라운드 개전 +1 CP · 🛡️ 승인 대기 (영구)</span>
             </button>
           </div>
         </div>
@@ -342,27 +344,33 @@
         </div>
         <div class="tut-steps" id="tutSteps">
           <div class="tut-slide" data-step="0">
-            <div class="tut-num">STEP 1 / 3 · 5대 프로토콜 상성</div>
+            <div class="tut-num">STEP 1 / 4 · 5대 프로토콜 상성</div>
             <h3>AI 생태계 상성으로 승부를 유리하게!</h3>
             <p>📱 <strong>라이프</strong> ▶ 🔮 <strong>리서치</strong> ▶ 💻 <strong>코드</strong> ▶ ☁️ <strong>클라우드</strong> ▶ 🛡️ <strong>온디바이스</strong> ▶ 📱 <strong>라이프</strong></p>
             <p class="tut-sub">1vs1에서는 유리 <strong>1.3배</strong> / 불리 <strong>0.8배</strong>, 3vs3 팀전에서는 교체 전략을 위해 <strong>1.5배 / 0.7배</strong>가 적용됩니다.</p>
           </div>
           <div class="tut-slide hidden" data-step="1">
-            <div class="tut-num">STEP 2 / 3 · 토큰(TK)과 방어 심리전</div>
+            <div class="tut-num">STEP 2 / 4 · 토큰(TK)과 방어 심리전</div>
             <h3>0 TK 기본기로 모으고 궁극기로 끝내세요!</h3>
             <p>매 턴 <strong>+15 TK</strong>가 자동 회복됩니다. 상대가 55 TK 궁극기를 노릴 땐 <strong>🛡️ 방어 &amp; 충전 (피해 -40%, +25 TK)</strong>으로 받아치세요!</p>
             <p class="tut-sub">PC에서는 키보드 <strong>1~4(스킬) · 5/Space(방어) · P(플러그인) · S(교체)</strong> 단축키로 쾌적하게 플레이할 수 있습니다.</p>
           </div>
           <div class="tut-slide hidden" data-step="2">
-            <div class="tut-num">STEP 3 / 3 · 4가지 배틀 모드</div>
+            <div class="tut-num">STEP 3 / 4 · 4가지 배틀 모드</div>
             <h3>혼자서도, 친구와도, 3vs3 팀전까지!</h3>
             <p>🤖 <strong>싱글 1vs1</strong> · 👥 <strong>한 PC 2인 대전</strong> · 🏆 <strong>5연승 토너먼트</strong> · 🔥 <strong>3vs3 포켓몬식 교체 팀전</strong>을 상단 스위치로 자유롭게 즐기세요.</p>
             <p class="tut-sub">승리 후 <strong>📸 결과 카드 PNG 저장</strong>으로 친구들에게 전적을 공유할 수 있습니다!</p>
           </div>
+          <div class="tut-slide hidden" data-step="3">
+            <div class="tut-num">STEP 4 / 4 · ⚡ CP &amp; 🔌 MCP 스킬 플러그인</div>
+            <h3>CP 2칸을 모아 턴 소모 없이 스킬을 영구 변형!</h3>
+            <p>개전 <strong>42% TK</strong> 템포로 시작하며, <strong>후공 반격·방어 성공</strong>으로 <strong>⚡ CP</strong>가 충전됩니다. <strong>CP 2</strong> 달성 시 턴 소모 없이 <strong>🔌 플러그인 (P)</strong> 3택1을 장착해 스킬을 영구 강화하세요!</p>
+            <p class="tut-sub">선제 +1 · 2연타 · TK 압축 · 흡혈 · 오버클럭 등 8종 MCP 플러그인으로 매 판 나만의 빌드를 완성할 수 있습니다.</p>
+          </div>
         </div>
         <div class="tut-footer">
           <div class="tut-dots" id="tutDots">
-            <span class="tdot active"></span><span class="tdot"></span><span class="tdot"></span>
+            <span class="tdot active"></span><span class="tdot"></span><span class="tdot"></span><span class="tdot"></span>
           </div>
           <button class="start-btn tut-next-btn" id="btnTutNext">다음 ▶</button>
         </div>

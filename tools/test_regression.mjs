@@ -42,6 +42,7 @@ import {
   stepTurn,
   getMaxPluginsAllowed,
   ensurePluginDraft,
+  hasAttachablePluginInDraft,
   canInstallPlugin,
   installSkillPlugin
 } from '../src/engine/battleEngine.js';
@@ -717,18 +718,19 @@ const byId = (id) => AGENTS.find(a => a.id === id);
 // ==================== v4.0 MCP PLUGIN & COMBAT TEMPO REGRESSION TESTS (25..30) ====================
 
 {
-  // Test 25: Starting TK 38%, Second-Mover Momentum (+1 CP, +10% counter, -15% debuff), Guard Counter (+1 CP, +15%), tourneyPrechargeCp
+  // Test 25: Starting TK 42%, Second-Mover Momentum (chunk hit -> +1 CP, honest counter), Guard Counter (+1 CP, +15%), tourneyPrechargeCp
   const slow = byId('08_microsoft_copilot'); // SPD 55
   const fast = byId('16_cursor'); // SPD 98
   const st = createBattleState('08_microsoft_copilot', '16_cursor', { seed: 4005 });
-  assert.equal(st.fighters.player.tk, Math.round(slow.stats.tk * 0.38), 'Starting TK must be 38% of maxTk');
-  assert.equal(st.fighters.enemy.tk, Math.round(fast.stats.tk * 0.38));
+  assert.equal(st.fighters.player.tk, Math.round(slow.stats.tk * 0.42), 'Starting TK must be 42% of maxTk');
+  assert.equal(st.fighters.enemy.tk, Math.round(fast.stats.tk * 0.42));
 
-  // Turn 1: fast enemy hits slow player -> slow player gets +1 CP (second_mover) + +1 CP (turn end) = 2 CP + draft!
-  const turnRes = resolveTurn(st, slow.skills[0], fast.skills[0]);
+  // Turn 1: fast enemy lands a real chunk on slow player -> slow player gets +1 CP (second_mover) + +1 CP (turn end) = 2 CP + draft!
+  st.fighters.player.hp = Math.round(st.fighters.player.maxHp * 0.72);
+  const turnRes = resolveTurn(st, slow.skills[0], fast.skills[2]);
   const turnEv = turnRes.events || turnRes;
-  assert.ok(turnEv.some(e => e.type === 'CP_GAIN' && e.side === 'player' && e.reason === 'second_mover'), '2nd mover hit must emit CP_GAIN');
-  assert.equal(st.cp.player, 2, '2nd mover should reach 2 CP after Turn 1 (hit +1 & turn end +1)');
+  assert.ok(turnEv.some(e => e.type === 'CP_GAIN' && e.side === 'player' && e.reason === 'second_mover'), '2nd mover real chunk hit must emit CP_GAIN');
+  assert.equal(st.cp.player, 2, '2nd mover should reach 2 CP after Turn 1 (chunk hit +1 & turn end +1)');
   assert.equal(st.cp.enemy, 1, '1st mover should only have 1 CP after Turn 1');
   assert.equal(st.pluginDrafts.player.length, 3, '2nd mover reaching 2 CP must automatically receive 3-choice draft');
   assert.equal(st.counterActionTriggered.player, true, '2nd mover counter action must be flagged');
@@ -747,7 +749,7 @@ const byId = (id) => AGENTS.find(a => a.id === id);
   assert.equal(ts.cp.player, 1, 'tourneyPrechargeCp must grant +1 CP at battle start');
   assert.equal(ts.fighters.player.approval, true, 'tourneyPrechargeCp must grant opening approval shield');
   assert.ok(openEv.some(e => e.type === 'CP_GAIN' && e.reason === 'tourney_precharge'));
-  console.log('PASS [25/30]: Starting TK 38%, Second-Mover Momentum, Guard Counter, and tourneyPrechargeCp verified.');
+  console.log('PASS [25/35]: Starting TK 42%, Second-Mover Momentum, Guard Counter, and tourneyPrechargeCp verified.');
 }
 
 {
@@ -948,7 +950,106 @@ const byId = (id) => AGENTS.find(a => a.id === id);
   assert.ok(rec.newlyUnlocked.some(a => a.id === 'plugin_first'));
   assert.ok(rec.newlyUnlocked.some(a => a.id === 'comeback_counter'));
   assert.ok(rec.newlyUnlocked.some(a => a.id === 'overclock_master'));
-  console.log('PASS [30/30]: storage.js v4.0 plugin/counter/hardPlugin stats & legacy v3.5 save migration verified.');
+  console.log('PASS [30/35]: storage.js v4.0 plugin/counter/hardPlugin stats & legacy v3.5 save migration verified.');
 }
 
-console.log('\nALL 30 ENGINE & v4.0 REGRESSION TESTS PASSED!');
+// ==================== v4.1 BUGFIX & BALANCE REGRESSION TESTS (31..35) ====================
+
+{
+  // Test 31: 2P 0-TK overclock_burst soft-lock fix (canUseAction allows Skill 0 fallback even when drained < 10 TK)
+  const st = createBattleState('02_pickle', '20_skt_aster_adot', { seed: 4101, isAlternating2P: true });
+  const pf = st.fighters.player;
+  pf.plugins[0] = 'overclock_burst';
+  pf.tk = 3; // Drained below 10 TK
+  pf.usedGuardLastTurn = true;
+  const eff0 = getEffectiveSkill(pf, 0);
+  assert.equal(canUseAction(pf, eff0).ok, true, 'Skill 0 with overclock_burst must remain usable via 0-TK fallback when drained');
+  console.log('PASS [31/35]: 2P 0-TK overclock_burst soft-lock eliminated.');
+}
+
+{
+  // Test 32: Local 2P turbo_priority grants SPD +25% (2 turns) & +15% power, and preview diff reflects 2P mode
+  const st = createBattleState('08_microsoft_copilot', '16_cursor', { seed: 4102, isAlternating2P: true });
+  const pf = st.fighters.player;
+  const diff2p = getPluginPreviewDiff(pf, 0, 'turbo_priority', { isAlternating2P: true });
+  assert.ok(diff2p.summaryTags.some(t => t.includes('SPD +25%')), `Expected 2P SPD tag in preview diff, got ${JSON.stringify(diff2p.summaryTags)}`);
+
+  pf.plugins[0] = 'turbo_priority';
+  const baseSpd = getStat(pf, 'spd');
+  executeSingleAction(st, 'player', getEffectiveSkill(pf, 0), { actedFirst: true, isSecondMover: false });
+  assert.ok(getStat(pf, 'spd') > baseSpd, '2P turbo_priority must boost SPD stat for upcoming alternating turn order');
+  console.log('PASS [32/35]: Local 2P turbo_priority grants SPD +25% (2t) & accurate 2P preview diff.');
+}
+
+{
+  // Test 33: Honest isCounter (false when 1st mover didn't hit; true when 2nd mover eats hit even after 1st plugin)
+  const st1 = createBattleState('08_microsoft_copilot', '16_cursor', { rng: () => 0.4 });
+  const rGuard = resolveTurn(st1, st1.fighters.player.agent.skills[0], GUARD_ACTION);
+  const dmgAfterGuard = rGuard.events.find(e => e.type === 'DAMAGE' && e.attacker === 'player');
+  assert.ok(dmgAfterGuard, 'Expected player attack damage after enemy guarded');
+  assert.equal(dmgAfterGuard.isCounter, false, 'isCounter must be FALSE when 1st mover only guarded (no incoming hit!)');
+
+  const st2 = createBattleState('08_microsoft_copilot', '16_cursor', { rng: () => 0.4 });
+  st2.pluginsInstalledCount.player = 1; // Already installed 1st plugin!
+  const rAfterPl = resolveTurn(st2, st2.fighters.player.agent.skills[0], st2.fighters.enemy.agent.skills[0]);
+  const dmgCounter = rAfterPl.events.find(e => e.type === 'DAMAGE' && e.attacker === 'player');
+  assert.ok(dmgCounter && dmgCounter.isCounter === true, 'isCounter must honestly remain TRUE when 2nd mover eats 1st-mover hit even after 1st plugin');
+  console.log('PASS [33/35]: Honest isCounter verified (no false COUNTER on guard; stays honest after 1st plugin).');
+}
+
+{
+  // Test 34: 3vs3 switchFighter resets guardCounterReady, revalidates pluginDrafts, and recoil self-KO preserves 2nd mover's turn
+  const t3 = createTeamBattleState(
+    ['08_microsoft_copilot', '02_pickle', '18_naver_bird'],
+    ['16_cursor', '04_google_gemini_agent', '11_perplexity'],
+    { seed: 4104 }
+  );
+  t3.fighters.player.guardCounterReady = true;
+  t3.cp.player = 2;
+  t3.pluginDrafts.player = ['mirror_sandbox', 'parallel_thread', 'prompt_cache'];
+  // Fill all mirror_sandbox-eligible slots on incoming Pickle (slot 0) before switching to test revalidation
+  t3.teams.player[1].plugins[0] = 'prompt_cache';
+  switchFighter(t3, 'player', 1);
+  assert.equal(t3.teams.player[0].guardCounterReady, false, 'switchFighter must clear outgoing.guardCounterReady');
+  assert.equal(hasAttachablePluginInDraft(t3, 'player'), true, 'Revalidated draft must contain attachable plugins for incoming fighter');
+  assert.ok(!t3.pluginDrafts.player.includes('mirror_sandbox'), 'Unattachable mirror_sandbox must be replaced on switch-in');
+
+  // 1st-mover overclock_burst recoil self-KO must NOT skip surviving 2nd mover's action
+  const r3 = createTeamBattleState(
+    ['16_cursor', '04_google_gemini_agent', '11_perplexity'],
+    ['08_microsoft_copilot', '02_pickle', '18_naver_bird'],
+    { rng: () => 0.4 }
+  );
+  r3.fighters.player.plugins[0] = 'overclock_burst';
+  r3.fighters.player.hp = 1; // Guaranteed recoil self-KO after 1st-mover attack
+  r3.fighters.player.tk = 50;
+  const rEv = resolveTurn(r3, getEffectiveSkill(r3.fighters.player, 0), r3.fighters.enemy.agent.skills[0]).events;
+  assert.ok(rEv.some(e => e.type === 'CAST' && e.side === 'enemy'), 'Surviving 2nd mover must NOT lose its turn when 1st mover self-KOs via recoil');
+  console.log('PASS [34/35]: 3vs3 switchFighter guardCounterReady reset, draft revalidation, and recoil self-KO 2nd-mover preservation verified.');
+}
+
+{
+  // Test 35: v4.1 plugin & passive rules (mirror_sandbox rejects selfApproval support, turbo_priority <=30 TK, Claude Duet +1 CP, Grok copy compatibility)
+  const meta = createBattleState('01_meta_muse', '02_pickle', { seed: 4105 });
+  const shieldSupportIdx = meta.fighters.player.agent.skills.findIndex(s => s.kind === 'support' && s.effects?.selfApproval);
+  if (shieldSupportIdx >= 0) {
+    assert.equal(canAttachPlugin(meta.fighters.player, shieldSupportIdx, 'mirror_sandbox').ok, false, 'mirror_sandbox must reject selfApproval support skills');
+  }
+  const s35Idx = meta.fighters.player.agent.skills.findIndex(s => s.cost === 35);
+  if (s35Idx >= 0) {
+    assert.equal(canAttachPlugin(meta.fighters.player, s35Idx, 'turbo_priority').ok, false, 'turbo_priority must reject 35-TK skills (<=30 TK cap)');
+  }
+
+  const duet = createBattleState('06_claude_duet_cowork', '16_cursor', { seed: 4106 });
+  applyOpeningPassives(duet);
+  assert.equal(duet.cp.player, 1, '06_claude_duet_cowork morning_brief must grant +1 opening CP');
+
+  const grok = createBattleState('07_grok_bot', '16_cursor', { seed: 4107 });
+  const copyIdx = grok.fighters.player.agent.skills.findIndex(s => s.kind === 'copy');
+  assert.ok(copyIdx >= 0);
+  assert.equal(canAttachPlugin(grok.fighters.player, copyIdx, 'siphon_webhook').ok, true, 'Grok copy skill must accept siphon_webhook');
+  assert.equal(canAttachPlugin(grok.fighters.player, copyIdx, 'glitch_payload').ok, true, 'Grok copy skill must accept glitch_payload');
+  console.log('PASS [35/35]: mirror_sandbox, turbo_priority <=30 TK, Claude Duet +1 CP, and Grok copy compatibility verified.');
+}
+
+console.log('\nALL 35 ENGINE & v4.1 REGRESSION TESTS PASSED!');

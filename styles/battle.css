@@ -1,4 +1,4 @@
-/* ==================== AGENT ARENA v4.0 — BATTLE HUD & VFX OVERLAYS ==================== */
+/* ==================== AGENT ARENA v4.1 — BATTLE HUD & VFX OVERLAYS ==================== */
 .mobile-only-btn { display: none; }
 .sb-mobile-desc {
   display: none;
@@ -229,6 +229,30 @@
     filter: brightness(1.22);
     box-shadow: 0 0 18px rgba(56, 189, 248, 0.85), 0 0 12px rgba(250, 204, 21, 0.82);
   }
+}
+
+/* v4.1 Persistent Installed MCP Plugin Badges on Player & Enemy HUD */
+.hud-plugins-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+}
+.hud-plugin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--plugin-col, #c084fc) 18%, rgba(15, 23, 42, 0.92));
+  border: 1px solid var(--plugin-col, #c084fc);
+  color: #f8fafc;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--plugin-col, #c084fc) 34%, transparent);
 }
 
 .status-row {
@@ -574,6 +598,11 @@
   white-space: nowrap;
   flex-shrink: 0;
   box-shadow: 0 0 8px color-mix(in srgb, var(--plugin-col, #c084fc) 40%, transparent);
+}
+.sb-plugin-chip.depleted {
+  opacity: 0.48;
+  filter: grayscale(0.55);
+  box-shadow: none;
 }
 .sb-cost {
   font-size: 11px;

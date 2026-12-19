@@ -144,11 +144,11 @@ function scoreActionFast(state, side, action, difficulty = 'normal', threatCache
       }
     }
     if (pluginId === 'siphon_webhook') {
-      const healVal = Math.min(actor.maxHp - actor.hp, estDmg * 0.22);
+      const healVal = Math.min(actor.maxHp - actor.hp, estDmg * 0.20);
       score += healVal * 0.55 + Math.min(8, target.tk) * 0.72;
     }
     if (pluginId === 'guardrail_counter') {
-      score += 6; // +15% DEF (1 turn) value
+      score += 9; // +20% DEF (2 turns) value
     }
     if (pluginId === 'mirror_sandbox' && (actor.pluginUses?.[action.skillIdx] || 0) < 2) {
       if (actor.debuff) score += 24;
@@ -186,12 +186,12 @@ function scoreActionFast(state, side, action, difficulty = 'normal', threatCache
     if (actor.nextBoost > 1.0) score -= 32; // Don't waste charged nextBoost on another support
     if (actor.guardCounterReady) score -= 18; // Prefer cashing in +15% guard counter on attack
     if (actorInKoRange && !fx.selfApproval && !fx.selfHealPct && pluginId !== 'mirror_sandbox') score -= 40;
-    const totalHealPct = (fx.selfHealPct || 0) + (actorSlower && pluginId === 'guardrail_counter' ? 10 : 0);
+    const totalHealPct = (fx.selfHealPct || 0) + (actorSlower && pluginId === 'guardrail_counter' ? 12 : 0);
     if (totalHealPct > 0) {
       const hpRatio = actor.hp / actor.maxHp;
       score += hpRatio < 0.45 ? 58 : hpRatio < 0.68 ? 22 : -18;
     }
-    if (pluginId === 'guardrail_counter') score += 7;
+    if (pluginId === 'guardrail_counter') score += 10;
     if (pluginId === 'mirror_sandbox' && (actor.pluginUses?.[action.skillIdx] || 0) < 2) {
       if (actor.debuff) score += 26;
       if (!actor.approval) score += (target.tk >= 45 || actorInKoRange ? 36 : 20);
@@ -547,11 +547,11 @@ function scorePluginPairHeuristic(state, side, skillIdx, pluginId) {
   let score = 15;
   switch (pluginId) {
     case 'turbo_priority': {
-      score += basePower * 0.30;
-      if (actorSlower) score += 28;
-      if ((baseSkill.priority || 0) >= 1) score += 16;
-      if (oppHpRatio < 0.45 || hpRatio < 0.45) score += 14;
-      if (baseCost >= 25 && baseCost <= 35) score += 10;
+      score += 18 + basePower * 0.34;
+      if (actorSlower) score += 26;
+      if ((baseSkill.priority || 0) >= 1) score += 12;
+      if (oppHpRatio < 0.55 || hpRatio < 0.55) score += 12;
+      if (baseCost >= 20 && baseCost <= 30) score += 14;
       score *= Math.max(0.85, typeMult);
       break;
     }
@@ -572,9 +572,9 @@ function scorePluginPairHeuristic(state, side, skillIdx, pluginId) {
     }
     case 'guardrail_counter': {
       if (baseSkill.kind === 'attack' || baseSkill.kind === 'copy') {
-        score += actorSlower ? (basePower * 0.30 + 28) : (basePower * 0.14 - 8);
+        score += actorSlower ? (basePower * 0.34 + 30) : (basePower * 0.22 + 12);
       } else {
-        score += (actorSlower ? 22 : 4) + (hpRatio < 0.65 ? 10 : 0);
+        score += (actorSlower ? 26 : 12) + (hpRatio < 0.65 ? 10 : 0);
       }
       break;
     }
@@ -707,6 +707,9 @@ export function chooseAiPluginInstall(state, side = 'enemy', difficulty = 'norma
       }
     }
 
+    // Evaluate smooth probabilistic EV on the post-install fighter before resolving the rollout turn
+    const probBonus = computeFractionalProbBonus(sim, sim.fighters[side], sim.fighters[oppSide], myBestAct);
+
     if (side === 'player') {
       resolveTurn(sim, myBestAct, oppBestAct, turnOpts);
     } else {
@@ -715,7 +718,6 @@ export function chooseAiPluginInstall(state, side = 'enemy', difficulty = 'norma
 
     // Blend 1-turn Expectimax outcome + smooth prob EV + long-term plugin synergy heuristic
     const rolloutScore = evaluateBattleState(sim, side);
-    const probBonus = computeFractionalProbBonus(state, fighter, state.fighters[oppSide], myBestAct);
     const combined = rolloutScore + probBonus + (cand.heur * 0.55) + nextStateRandom(state) * 1.0;
     if (combined > bestCombined) {
       bestCombined = combined;

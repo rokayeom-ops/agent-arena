@@ -3,7 +3,9 @@ import { AGENT_MAP } from '../data/agents.js';
 import {
   MAX_CP,
   PLUGIN_INSTALL_COST,
+  PLUGINS,
   PLUGIN_MAP,
+  canAttachPlugin,
   getEffectiveSkill,
   getInstalledPlugin
 } from '../data/plugins.js';
@@ -19,6 +21,21 @@ import { audio } from '../audio/synthAudio.js';
 import { escapeHtml, getThumbUrl, renderThumbImg } from './appStore.js';
 
 const MAX_LOG_ENTRIES = 60;
+
+function hasAttachablePluginSlot(state, side, actor) {
+  const skills = actor?.agent?.skills;
+  if (!Array.isArray(skills) || skills.length === 0) return false;
+  const drafted = state?.pluginDrafts?.[side];
+  const candidateIds = Array.isArray(drafted) && drafted.length > 0
+    ? drafted
+    : PLUGINS.map((pl) => pl.id);
+  for (const pid of candidateIds) {
+    for (let i = 0; i < skills.length; i++) {
+      if (canAttachPlugin(actor, i, pid).ok) return true;
+    }
+  }
+  return false;
+}
 
 export class BattleHudView {
   constructor(store, arena) {
@@ -64,7 +81,7 @@ export class BattleHudView {
       const buffs = [];
       if (this.store.tourney.maxHpBonusPct > 0) buffs.push(`💚HP+${this.store.tourney.maxHpBonusPct}%`);
       if (this.store.tourney.atkBonusPct > 0) buffs.push(`⚔️+${this.store.tourney.atkBonusPct}%`);
-      if (this.store.tourney.nextShield) buffs.push('🔌프리차지');
+      if (this.store.tourney.prechargeCore || this.store.tourney.nextShield) buffs.push('🔌프리차지');
       const buffTxt = buffs.length ? ` · ${buffs.join(' ')}` : '';
       bar.innerHTML = `<span>🏆 ROUND ${r} / 5 ${r === 5 ? '· 👑 FINAL BOSS' : ''}${buffTxt}</span>`;
     } else if (m === 'team3v3') {
@@ -179,6 +196,7 @@ export class BattleHudView {
           </div>
           <span class="cp-count">0/${MAX_CP}</span>
         </div>
+        <div class="hud-plugins-row hidden"></div>
         <div class="status-row"></div>
       `;
 
@@ -196,8 +214,10 @@ export class BattleHudView {
         cpRowEl: el.querySelector('.cp-row'),
         cpPipEls: Array.from(el.querySelectorAll('.cp-pip')),
         cpCountEl: el.querySelector('.cp-count'),
+        pluginsRowEl: el.querySelector('.hud-plugins-row'),
         statusRowEl: el.querySelector('.status-row'),
         ballEls: isTeam3v3 ? Array.from(el.querySelectorAll('.team-balls .tball')) : [],
+        lastPluginsHtml: '',
         lastBadgesHtml: ''
       };
       this._hudCache[elId] = cache;
@@ -251,6 +271,29 @@ export class BattleHudView {
       if (cache.cpCountEl.textContent !== nextCpText) cache.cpCountEl.textContent = nextCpText;
     }
 
+    // Patch persistent installed MCP plugin badges in place (both player & enemy HUD)
+    if (cache.pluginsRowEl) {
+      const installedEntries = Object.entries(f.plugins || {});
+      const pluginChips = [];
+      for (const [skillIdxStr, pluginId] of installedEntries) {
+        const plugin = PLUGIN_MAP[pluginId];
+        if (!plugin) continue;
+        const skillIdx = Number(skillIdxStr);
+        const skill = f.agent?.skills?.[skillIdx];
+        const skillName = skill?.name || `스킬 ${skillIdx + 1}`;
+        const tip = `【${skillName}】 · ${plugin.name}: ${plugin.desc}`;
+        pluginChips.push(
+          `<span class="hud-plugin-chip" style="--plugin-col:${plugin.color};border-color:${plugin.color}99;color:${plugin.glow};background:${plugin.color}22;" title="${escapeHtml(tip)}">${escapeHtml(plugin.badge)}</span>`
+        );
+      }
+      const pluginsHtml = pluginChips.join('');
+      cache.pluginsRowEl.classList.toggle('hidden', pluginChips.length === 0);
+      if (cache.lastPluginsHtml !== pluginsHtml) {
+        cache.lastPluginsHtml = pluginsHtml;
+        cache.pluginsRowEl.innerHTML = pluginsHtml;
+      }
+    }
+
     // Patch bench pips in place
     if (isTeam3v3 && cache.ballEls.length > 0) {
       const team = state.teams[f.side];
@@ -292,9 +335,7 @@ export class BattleHudView {
     const state = this.store.battleState;
     if (!state) return;
     const isMulti = this.store.mode === 'multi';
-    const side = isMulti
-      ? (this.store.p1PendingAction ? 'enemy' : (this.store.activeSide || 'player'))
-      : 'player';
+    const side = isMulti ? (this.store.activeSide || 'player') : 'player';
     const oppSide = side === 'player' ? 'enemy' : 'player';
     const p = state.fighters[side];
     const e = state.fighters[oppSide];
@@ -364,9 +405,16 @@ export class BattleHudView {
         const chargeTag = plugin?.id === 'prompt_cache' && cost === 0 && eff.chargeTk > 0
           ? `<span class="eff-badge eff-stab">+${eff.chargeTk} TK</span>`
           : '';
-        const pluginChip = plugin
-          ? `<span class="sb-plugin-chip" style="border-color:${plugin.color}99;color:${plugin.glow};background:${plugin.color}24;">${escapeHtml(plugin.badge)}</span>`
-          : '';
+        let pluginChip = '';
+        if (plugin) {
+          const isMirror = plugin.id === 'mirror_sandbox';
+          const maxUses = plugin.effects?.maxUses || 2;
+          const used = isMirror ? (Number(p.pluginUses?.[idx]) || 0) : 0;
+          const left = isMirror ? Math.max(0, maxUses - used) : null;
+          const badgeLabel = isMirror ? `${plugin.badge} ${left}/${maxUses}` : plugin.badge;
+          const depletedCls = isMirror && left === 0 ? ' depleted' : '';
+          pluginChip = `<span class="sb-plugin-chip${depletedCls}" style="border-color:${plugin.color}99;color:${plugin.glow};background:${plugin.color}24;">${escapeHtml(badgeLabel)}</span>`;
+        }
         const ultReady = check.ok && eff.intensity === 'ultimate' ? ' ult-ready' : '';
         const hasPluginCls = plugin ? ' has-plugin' : '';
         const inlineStyle = `border-left-color:${st.color};${plugin ? `--plugin-col:${plugin.color};` : ''}`;
@@ -427,6 +475,7 @@ export class BattleHudView {
       const cp = Number(state.cp?.[side]) || 0;
       const installed = Number(state.pluginsInstalledCount?.[side]) || 0;
       const maxAllowed = getMaxPluginsAllowed(state);
+      const canAttachAny = hasAttachablePluginSlot(state, side, p);
       const pluginTitle = pluginBtn.querySelector('.guard-title');
       if (pluginTitle) {
         pluginTitle.innerHTML = `🔌 플러그인 <kbd class="kbd-hint">${pluginCap}</kbd>`;
@@ -435,6 +484,10 @@ export class BattleHudView {
         pluginBtn.disabled = true;
         pluginBtn.classList.remove('plugin-ready');
         if (pluginSub) pluginSub.textContent = `장착 완료 (${installed}/${maxAllowed})`;
+      } else if (cp >= PLUGIN_INSTALL_COST && !canAttachAny) {
+        pluginBtn.disabled = true;
+        pluginBtn.classList.remove('plugin-ready');
+        if (pluginSub) pluginSub.textContent = '장착 불가 (교체 필요)';
       } else if (cp >= PLUGIN_INSTALL_COST) {
         pluginBtn.disabled = false;
         pluginBtn.classList.add('plugin-ready');
@@ -448,9 +501,11 @@ export class BattleHudView {
         if (tooltip) {
           tooltip.textContent = installed >= maxAllowed
             ? `이번 전투의 MCP 플러그인 최대 장착 한도(${maxAllowed}회)에 도달했습니다.`
-            : cp >= PLUGIN_INSTALL_COST
-              ? `⚡ ${PLUGIN_INSTALL_COST} CP 소모 (턴 소모 없음!) — 3택1 MCP 플러그인을 내 스킬에 즉시 핫플러그 장착합니다.`
-              : `⚡ CP ${PLUGIN_INSTALL_COST}칸 도달 시 턴 소모 없이 스킬을 영구 강화하는 MCP 플러그인을 장착할 수 있습니다. (현재 ${cp}/${PLUGIN_INSTALL_COST})`;
+            : cp >= PLUGIN_INSTALL_COST && !canAttachAny
+              ? '현재 출전 에이전트의 남은 스킬 슬롯에 호환되는 플러그인이 없습니다. 다른 에이전트로 교체해 보세요.'
+              : cp >= PLUGIN_INSTALL_COST
+                ? `⚡ ${PLUGIN_INSTALL_COST} CP 소모 (턴 소모 없음!) — 3택1 MCP 플러그인을 내 스킬에 즉시 핫플러그 장착합니다.`
+                : `⚡ CP ${PLUGIN_INSTALL_COST}칸 도달 시 턴 소모 없이 스킬을 영구 강화하는 MCP 플러그인을 장착할 수 있습니다. (현재 ${cp}/${PLUGIN_INSTALL_COST})`;
         }
       };
     }

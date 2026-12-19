@@ -521,7 +521,8 @@ export class VfxSystem {
     const durScale = 1 / speedScale;
 
     if (opts?.pluginColorHex !== undefined && opts?.pluginColorHex !== null) {
-      this._spawnPluginOverclockAccent(startPos, targetPos, opts.pluginColorHex, durScale);
+      const isSelfArchetype = archetype === 'BUFF_AURA' || archetype === 'SHIELD_DOME';
+      this._spawnPluginOverclockAccent(startPos, isSelfArchetype ? startPos : targetPos, opts.pluginColorHex, durScale);
     }
 
     if (archetype === 'PROJECTILE') {

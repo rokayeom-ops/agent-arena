@@ -187,7 +187,7 @@ const typeAvg = Object.fromEntries(
   Object.entries(typeStats).map(([k, arr]) => [k, +(arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(1)])
 );
 
-console.log(`=== AGENT ARENA AUDIT SIM v3 (v4.0 Plugins + Tempo, seed=${BASE_SEED}) ===`);
+console.log(`=== AGENT ARENA AUDIT SIM v4 (v4.1 Balance + Plugins + Tempo, seed=${BASE_SEED}) ===`);
 console.log('\n=== 1. 1vs1 FULL ROUND-ROBIN (1,520 MATCHES) ===');
 console.log({
   avgTurns: +(totalTurns / totalMatches).toFixed(2),
@@ -397,4 +397,28 @@ console.table(pluginReport);
 const elapsedSec = ((performance.now() - t0) / 1000).toFixed(2);
 const avgAiMs = (aiTimeMs / Math.max(1, aiDecisions)).toFixed(3);
 const avgPluginAiMs = (pluginAiTimeMs / Math.max(1, pluginAiDecisions)).toFixed(3);
+
+// ============================================================================
+// 5. v4.1 Balance Gate Summary
+// ============================================================================
+const spread1v1 = +(ranking[0].winPct - ranking[ranking.length - 1].winPct).toFixed(1);
+const directSpdGap = highVsLowMatches > 0 ? +((highVsLowHighWins - highVsLowLowWins) / highVsLowMatches * 100).toFixed(1) : 0;
+const pluginMinAll = Math.min(...pluginReport.map(p => p.winAllPct));
+const pluginMaxAll = Math.max(...pluginReport.map(p => p.winAllPct));
+const pluginMin1v1 = Math.min(...pluginReport.map(p => p.win1v1Pct));
+const pluginMax1v1 = Math.max(...pluginReport.map(p => p.win1v1Pct));
+const metaSpread = +(metaReport[0].winPct - metaReport[metaReport.length - 1].winPct).toFixed(1);
+
+const gate1v1 = spread1v1 <= 16.0;
+const gateSpd = Math.abs(directSpdGap) <= 6.0;
+const gatePlugins = pluginMinAll >= 45.0 && pluginMaxAll <= 57.0 && pluginMin1v1 >= 45.0 && pluginMax1v1 <= 57.0;
+const gateMeta = metaSpread <= 12.0;
+
+console.log('\n[BALANCE GATE SUMMARY]');
+console.log(`  1vs1 Spread (<= 16.0%p):           ${spread1v1}%p (${ranking[0].name} ${ranking[0].winPct}% ~ ${ranking[ranking.length - 1].name} ${ranking[ranking.length - 1].winPct}%) [${gate1v1 ? 'PASS' : 'FAIL'}]`);
+console.log(`  Direct High-vs-Low SPD (|gap|<=6): ${directSpdGap > 0 ? '+' : ''}${directSpdGap}%p [${gateSpd ? 'PASS' : 'FAIL'}]`);
+console.log(`  8 Plugins Range (45.0%~57.0%):     1v1=${pluginMin1v1}%~${pluginMax1v1}% | All=${pluginMinAll}%~${pluginMaxAll}% [${gatePlugins ? 'PASS' : 'FAIL'}]`);
+console.log(`  3vs3 Meta Synergy Spread (<=12%p): ${metaSpread}%p (${metaReport[0].name} ${metaReport[0].winPct}% ~ ${metaReport[metaReport.length - 1].name} ${metaReport[metaReport.length - 1].winPct}%) [${gateMeta ? 'PASS' : 'FAIL'}]`);
+console.log(`  OVERALL GATE:                      ${(gate1v1 && gateSpd && gatePlugins && gateMeta) ? 'ALL PASS' : 'NEEDS TUNING'}`);
+
 console.log(`\n[Perf] Total elapsed: ${elapsedSec}s | Action AI: ${aiDecisions} (${avgAiMs}ms avg) | Plugin AI: ${pluginAiDecisions} (${avgPluginAiMs}ms avg)`);

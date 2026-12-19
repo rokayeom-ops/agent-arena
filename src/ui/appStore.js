@@ -33,9 +33,10 @@ export function createDefaultTourneyState() {
     totalTurns: 0,
     totalDamage: 0,
     carryHpRatio: 1.0,
-    carryTkRatio: 0.38,
+    carryTkRatio: 0.42,
     maxHpBonusPct: 0,
     atkBonusPct: 0,
+    prechargeCore: false,
     nextShield: false,
     selectedReward: 'heal'
   };
@@ -81,7 +82,6 @@ export function createAppStore() {
     logs: [],
     lastResultPayload: null,
     battleOutcomeRecorded: false,
-    p1PendingAction: null,
 
     // Persistence, drawers, modals
     saveData: loadSave(),

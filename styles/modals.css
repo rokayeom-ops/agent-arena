@@ -1,4 +1,4 @@
-/* ==================== AGENT ARENA v4.0 — MODALS, CODEX & TOASTS ==================== */
+/* ==================== AGENT ARENA v4.1 — MODALS, CODEX & TOASTS ==================== */
 .modal {
   position: fixed;
   inset: 0;
@@ -59,6 +59,46 @@
 }
 .rs-box .rk { font-size: 12px; color: var(--muted); }
 .rs-box .rv { font-size: 20px; font-weight: 900; margin-top: 3px; }
+
+.result-plugins-box {
+  background: rgba(14, 26, 52, 0.82);
+  border: 1px solid rgba(192, 132, 252, 0.42);
+  clip-path: var(--chamfer-sm);
+  padding: 8px 11px;
+  margin-top: -10px;
+  margin-bottom: 14px;
+  text-align: center;
+}
+.rp-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #d8b4fe;
+  margin-bottom: 6px;
+  letter-spacing: 0.04em;
+}
+.rp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.rp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 4px;
+  border: 1px solid var(--plugin-col, #c084fc);
+  background: color-mix(in srgb, var(--plugin-col, #c084fc) 18%, rgba(15, 23, 42, 0.92));
+  color: #f8fafc;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--plugin-col, #c084fc) 26%, transparent);
+}
+.rp-chip small {
+  font-size: 10px;
+  opacity: 0.9;
+}
 
 .tourney-reward-box {
   background: rgba(14, 26, 52, 0.8);
@@ -839,6 +879,24 @@
   font-weight: 700;
   color: #93c5fd;
   margin-top: auto;
+}
+
+/* Mobile-only selected draft plugin summary (hidden on desktop where full card desc is shown) */
+.plugin-selected-desc {
+  display: none;
+  padding: 5px 8px;
+  margin: 0 0 6px;
+  background: rgba(14, 26, 52, 0.9);
+  border: 1px solid var(--plugin-col, rgba(192, 132, 252, 0.45));
+  border-left: 3px solid var(--plugin-col, #c084fc);
+  clip-path: var(--chamfer-sm);
+  font-size: 10.5px;
+  line-height: 1.32;
+  color: #e2e8f0;
+}
+.plugin-selected-desc .psd-rule {
+  color: #93c5fd;
+  font-weight: 700;
 }
 
 .plugin-skill-grid {

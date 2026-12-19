@@ -93,7 +93,7 @@ export const AGENTS = [
     type: 'LIFE',
     role: '초고속 연비형 어태커',
     img: './assets/images/18_naver_bird.jpg',
-    stats: { hp: 109, tk: 96, atk: 88, def: 75, spd: 90 },
+    stats: { hp: 112, tk: 96, atk: 89, def: 77, spd: 90 },
     passive: {
       id: 'native_api',
       name: '자체 API 직결',
@@ -135,7 +135,7 @@ export const AGENTS = [
     type: 'LIFE',
     role: '선제 견제·장기전 서포터',
     img: './assets/images/19_kakao_toktokbaksa.png',
-    stats: { hp: 120, tk: 105, atk: 80, def: 80, spd: 76 },
+    stats: { hp: 117, tk: 105, atk: 80, def: 78, spd: 76 },
     passive: {
       id: 'national_seontok',
       name: '전국민 선톡',
@@ -179,7 +179,7 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '상시 회복 올라운더',
     img: './assets/images/03_openai_dots.png',
-    stats: { hp: 112, tk: 115, atk: 82, def: 78, spd: 70 },
+    stats: { hp: 108, tk: 115, atk: 82, def: 76, spd: 70 },
     passive: {
       id: 'always_on',
       name: 'Always-On 백그라운드',
@@ -221,11 +221,11 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '선제 브리핑·정밀 전략가',
     img: './assets/images/06_claude_duet_cowork.jpg',
-    stats: { hp: 112, tk: 105, atk: 85, def: 80, spd: 71 },
+    stats: { hp: 112, tk: 105, atk: 86, def: 80, spd: 71 },
     passive: {
       id: 'morning_brief',
       name: '모닝 브리핑',
-      desc: '전투 1턴째 무조건 선공하며, 홀수 턴마다 ATK +10% 보너스를 얻는다.'
+      desc: '전투 개시 +1 CP & 1턴째 무조건 선공하며, 홀수 턴마다 ATK +10% 보너스를 얻는다.'
     },
     skills: [
       {
@@ -263,7 +263,7 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '멀티봇 콤보·카피 딜러',
     img: './assets/images/07_grok_bot.png',
-    stats: { hp: 105, tk: 100, atk: 87, def: 71, spd: 84 },
+    stats: { hp: 109, tk: 100, atk: 89, def: 76, spd: 84 },
     passive: {
       id: 'multibot_relay',
       name: '멀티봇 릴레이',
@@ -305,7 +305,7 @@ export const AGENTS = [
     type: 'CLOUD',
     role: '엔터프라이즈 탱커',
     img: './assets/images/08_microsoft_copilot.webp',
-    stats: { hp: 128, tk: 105, atk: 78, def: 94, spd: 55 },
+    stats: { hp: 128, tk: 105, atk: 79, def: 94, spd: 55 },
     passive: {
       id: 'enterprise_gov',
       name: '엔터프라이즈 거버넌스',
@@ -349,7 +349,7 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '실시간 멀티모달 만능형',
     img: './assets/images/04_google_gemini_agent.png',
-    stats: { hp: 112, tk: 100, atk: 85, def: 72, spd: 85 },
+    stats: { hp: 115, tk: 100, atk: 85, def: 76, spd: 85 },
     passive: {
       id: 'world_model',
       name: '실시간 월드 모델',
@@ -391,7 +391,7 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '대규모 병렬·충전 딜러',
     img: './assets/images/09_manus.png',
-    stats: { hp: 110, tk: 103, atk: 92, def: 74, spd: 81 },
+    stats: { hp: 112, tk: 103, atk: 92, def: 76, spd: 81 },
     passive: {
       id: 'wide_research',
       name: 'Wide Research',
@@ -433,7 +433,7 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '초고화력 유리대포',
     img: './assets/images/10_genspark.jpg',
-    stats: { hp: 105, tk: 100, atk: 95, def: 69, spd: 90 },
+    stats: { hp: 110, tk: 100, atk: 95, def: 74, spd: 90 },
     passive: {
       id: 'moa_fusion',
       name: 'Mixture-of-Agents',
@@ -475,7 +475,7 @@ export const AGENTS = [
     type: 'ORACLE',
     role: '초고속 팩트체크 저격수',
     img: './assets/images/11_perplexity.jpg',
-    stats: { hp: 106, tk: 102, atk: 88, def: 75, spd: 95 },
+    stats: { hp: 104, tk: 102, atk: 86, def: 75, spd: 95 },
     passive: {
       id: 'citation_shield',
       name: '출처 검증 (Citation)',
@@ -519,7 +519,7 @@ export const AGENTS = [
     type: 'CODE',
     role: '무인 누적 성장 엔지니어',
     img: './assets/images/12_devin.jpg',
-    stats: { hp: 112, tk: 100, atk: 85, def: 78, spd: 70 },
+    stats: { hp: 110, tk: 100, atk: 86, def: 76, spd: 70 },
     passive: {
       id: 'auto_pipeline',
       name: '자율 파이프라인',
@@ -561,7 +561,7 @@ export const AGENTS = [
     type: 'CODE',
     role: '병렬 컨테이너 고속 딜러',
     img: './assets/images/13_openai_codex.png',
-    stats: { hp: 106, tk: 100, atk: 90, def: 73, spd: 86 },
+    stats: { hp: 108, tk: 100, atk: 90, def: 74, spd: 86 },
     passive: {
       id: 'parallel_container',
       name: '병렬 컨테이너',
@@ -603,7 +603,7 @@ export const AGENTS = [
     type: 'CODE',
     role: '정밀 리팩터링·방어 관통',
     img: './assets/images/14_claude_code.jpg',
-    stats: { hp: 109, tk: 105, atk: 87, def: 76, spd: 78 },
+    stats: { hp: 112, tk: 105, atk: 87, def: 78, spd: 78 },
     passive: {
       id: 'arch_insight',
       name: '아키텍처 통찰',
@@ -645,7 +645,7 @@ export const AGENTS = [
     type: 'CODE',
     role: '안정형·지연 폭격 전략가',
     img: './assets/images/15_github_copilot.jpg',
-    stats: { hp: 110, tk: 108, atk: 76, def: 79, spd: 70 },
+    stats: { hp: 108, tk: 108, atk: 76, def: 78, spd: 70 },
     passive: {
       id: 'gh_actions_async',
       name: 'GitHub Actions 비동기',
@@ -687,7 +687,7 @@ export const AGENTS = [
     type: 'CODE',
     role: '최속 치명타 스페셜리스트',
     img: './assets/images/16_cursor.png',
-    stats: { hp: 103, tk: 97, atk: 89, def: 71, spd: 98 },
+    stats: { hp: 106, tk: 97, atk: 89, def: 73, spd: 98 },
     passive: {
       id: 'cursor_worktree',
       name: 'Cursor 3 워크트리',
@@ -731,7 +731,7 @@ export const AGENTS = [
     type: 'LOCAL',
     role: '절대 방어·반격 요새',
     img: './assets/images/05_apple_intelligence.png',
-    stats: { hp: 122, tk: 100, atk: 82, def: 96, spd: 60 },
+    stats: { hp: 123, tk: 100, atk: 86, def: 96, spd: 60 },
     passive: {
       id: 'private_cloud',
       name: 'Private Cloud Compute',
@@ -773,7 +773,7 @@ export const AGENTS = [
     type: 'LOCAL',
     role: '로컬 주권·카운터 브루저',
     img: './assets/images/17_openclaw.png',
-    stats: { hp: 120, tk: 98, atk: 90, def: 86, spd: 72 },
+    stats: { hp: 118, tk: 98, atk: 89, def: 86, spd: 72 },
     passive: {
       id: 'self_hosted',
       name: '셀프 호스팅 주권',
@@ -815,7 +815,7 @@ export const AGENTS = [
     type: 'LOCAL',
     role: '마나 번·전략 서포터',
     img: './assets/images/20_skt_aster_adot.jpg',
-    stats: { hp: 116, tk: 110, atk: 80, def: 77, spd: 75 },
+    stats: { hp: 117, tk: 105, atk: 80, def: 77, spd: 75 },
     passive: {
       id: 'call_summary_drain',
       name: '통화 녹음·요약',

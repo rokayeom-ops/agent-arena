@@ -21,14 +21,14 @@ export const PLUGINS = [
     glow: '#fef08a',
     hex: 0xfacc15,
     theme: '스트리밍 프리엠션 & 저지연 엣지 추론',
-    desc: '우선도 +1 부여 & 위력 +6% (기존 선제기는 +14%)',
-    ruleText: '공격/복제 스킬 (기본 35 TK 이하)',
-    canAttach: (skill) => Boolean(skill && (skill.kind === 'attack' || skill.kind === 'copy') && (skill.cost || 0) <= 35),
+    desc: '우선도 +1 부여 (기존 선제기는 위력 +6% · 2P는 SPD +25% 2턴 & +15%)',
+    ruleText: '공격/복제 스킬 (기본 30 TK 이하)',
+    canAttach: (skill) => Boolean(skill && (skill.kind === 'attack' || skill.kind === 'copy') && (skill.cost || 0) <= 30),
     failReason: (skill) => {
       if (!skill || (skill.kind !== 'attack' && skill.kind !== 'copy')) return '공격/복제 스킬만 장착 가능';
-      return '기본 35 TK 이하 스킬만 장착 가능';
+      return '기본 30 TK 이하 스킬만 장착 가능';
     },
-    effects: { priorityAdd: 1, powerPct: 6, alreadyPriorityPowerPct: 14 }
+    effects: { priorityAdd: 1, powerPct: 0, alreadyPriorityPowerPct: 6 }
   },
   {
     id: 'parallel_thread',
@@ -39,14 +39,14 @@ export const PLUGINS = [
     glow: '#bae6fd',
     hex: 0x38bdf8,
     theme: '병렬 서브에이전트 팬아웃 실행',
-    desc: '2연타(타당 58% = 총 116%) 변환 · 2타째 치명 +15%p · 실드 1타 파괴',
+    desc: '2연타(타당 56% = 총 112%) 변환 · 2타째 치명 +15%p · 실드 1타 파괴',
     ruleText: '단일 타격 공격 스킬 (1타)',
     canAttach: (skill) => Boolean(skill && skill.kind === 'attack' && (skill.hits || 1) === 1),
     failReason: (skill) => {
       if (!skill || skill.kind !== 'attack') return '공격 스킬만 장착 가능';
       return '이미 다단히트 스킬';
     },
-    effects: { hits: 2, perHitPowerMult: 0.58, secondHitCritBonus: 0.15 }
+    effects: { hits: 2, perHitPowerMult: 0.56, secondHitCritBonus: 0.15 }
   },
   {
     id: 'prompt_cache',
@@ -57,11 +57,11 @@ export const PLUGINS = [
     glow: '#a7f3d0',
     hex: 0x34d399,
     theme: 'KV-Cache 프리픽스 재사용',
-    desc: '유료 스킬(20 TK↑) 소모 -12 TK(최소 10) / 0 TK 기본기 충전 +12 TK + 위력 +14%',
+    desc: '유료 스킬(20 TK↑) 소모 -12 TK(최소 10) / 0 TK 기본기 충전 +12 TK + 위력 +18%',
     ruleText: '모든 스킬 (1~4번)',
     canAttach: (skill) => Boolean(skill && skill.kind !== 'guard' && skill.kind !== 'switch'),
     failReason: () => '장착 불가 스킬',
-    effects: { costReduce: 12, minPaidCost: 10, paidThreshold: 20, freeBonusTk: 12, powerPct: 14 }
+    effects: { costReduce: 12, minPaidCost: 10, paidThreshold: 20, freeBonusTk: 12, powerPct: 18 }
   },
   {
     id: 'guardrail_counter',
@@ -72,11 +72,11 @@ export const PLUGINS = [
     glow: '#bfdbfe',
     hex: 0x60a5fa,
     theme: '가드레일 인터셉트 & 역추적',
-    desc: '후공 발동 시 위력 +30% (보조기는 HP +10% 회복) + 시전 후 DEF +20% (1턴)',
+    desc: '공격 위력 +16% (후공 시 추가 +12%, 총 +28% · 보조기 후공 HP +12%) + 시전 후 DEF +20% (2턴)',
     ruleText: '모든 스킬 (1~4번)',
     canAttach: (skill) => Boolean(skill && skill.kind !== 'guard' && skill.kind !== 'switch'),
     failReason: () => '장착 불가 스킬',
-    effects: { secondMoverPowerPct: 30, secondMoverSupportHealPct: 10, postDefBuffPct: 20, postDefBuffTurns: 1 }
+    effects: { basePowerPct: 16, secondMoverPowerPct: 12, secondMoverSupportHealPct: 12, postDefBuffPct: 20, postDefBuffTurns: 2 }
   },
   {
     id: 'glitch_payload',
@@ -88,9 +88,9 @@ export const PLUGINS = [
     hex: 0xc084fc,
     theme: '프롬프트 인젝션 페이로드',
     desc: '적중 시 48% 속성 상태이상 부여 · 대상이 이미 상태이상이면 위력 +26% (기본 +8%)',
-    ruleText: '공격 스킬',
-    canAttach: (skill) => Boolean(skill && skill.kind === 'attack'),
-    failReason: () => '공격 스킬만 장착 가능',
+    ruleText: '공격/복제 스킬',
+    canAttach: (skill) => Boolean(skill && (skill.kind === 'attack' || skill.kind === 'copy')),
+    failReason: () => '공격/복제 스킬만 장착 가능',
     effects: { statusChance: 0.48, basePowerPct: 8, debuffedPowerPct: 26 }
   },
   {
@@ -103,9 +103,9 @@ export const PLUGINS = [
     hex: 0xfb7185,
     theme: 'API 응답 스트림 하이재킹',
     desc: '최종 피해의 20% HP 흡수 + 상대 TK -8 탈취 (상대 보유량 한도)',
-    ruleText: '공격 스킬',
-    canAttach: (skill) => Boolean(skill && skill.kind === 'attack'),
-    failReason: () => '공격 스킬만 장착 가능',
+    ruleText: '공격/복제 스킬',
+    canAttach: (skill) => Boolean(skill && (skill.kind === 'attack' || skill.kind === 'copy')),
+    failReason: () => '공격/복제 스킬만 장착 가능',
     effects: { lifestealPct: 20, drainTk: 8 }
   },
   {
@@ -132,11 +132,16 @@ export const PLUGINS = [
     glow: '#99f6e4',
     hex: 0x2dd4bf,
     theme: '격리 컨테이너 롤백 보호',
-    desc: '사용 시 자신 상태이상 정화 + 🛡️ 승인 대기 획득 (해당 스킬 최대 2회)',
-    ruleText: '보조 스킬 또는 0 TK 기본기',
-    canAttach: (skill) => Boolean(skill && (skill.kind === 'support' || (skill.cost || 0) === 0)),
-    failReason: () => '보조 스킬 또는 0 TK 기본기만 장착 가능',
-    effects: { maxUses: 2, cleanse: true, selfApproval: true }
+    desc: '사용 시 상태이상 정화 + 🛡️ 승인 대기 + HP 6% 롤백 복구 (해당 스킬 최대 2회)',
+    ruleText: '승인 대기 없는 보조기 또는 0 TK 기본기',
+    canAttach: (skill) => Boolean(skill && ((skill.kind === 'support' && !skill.effects?.selfApproval) || (skill.cost || 0) === 0)),
+    failReason: (skill) => {
+      if (skill && skill.kind === 'support' && skill.effects?.selfApproval) {
+        return '이미 🛡️ 승인 대기가 있는 보조 스킬';
+      }
+      return '승인 대기 없는 보조 스킬 또는 0 TK 기본기만 장착 가능';
+    },
+    effects: { maxUses: 2, cleanse: true, selfApproval: true, healPct: 6 }
   }
 ];
 
@@ -213,19 +218,21 @@ function applyPluginToSkillCopy(rawSkill, skillIdx, plugin) {
 
   switch (plugin.id) {
     case 'turbo_priority': {
-      eff.priority = basePriority + (plugin.effects.priorityAdd || 1);
+      eff.priority = basePriority + (plugin.effects.priorityAdd ?? 1);
       if (basePower > 0) {
         const pct = basePriority >= 1
-          ? (plugin.effects.alreadyPriorityPowerPct || 20)
-          : (plugin.effects.powerPct || 10);
-        eff.power = Math.round(basePower * (1 + pct / 100));
+          ? (plugin.effects.alreadyPriorityPowerPct ?? 8)
+          : (plugin.effects.powerPct ?? 0);
+        if (pct !== 0) {
+          eff.power = Math.round(basePower * (1 + pct / 100));
+        }
       }
       break;
     }
     case 'parallel_thread': {
       eff.hits = plugin.effects.hits || 2;
       if (basePower > 0) {
-        eff.power = Math.round(basePower * (plugin.effects.perHitPowerMult || 0.58));
+        eff.power = Math.round(basePower * (plugin.effects.perHitPowerMult || 0.56));
       }
       eff.pluginSecondHitCritBonus = plugin.effects.secondHitCritBonus || 0.15;
       break;
@@ -244,7 +251,10 @@ function applyPluginToSkillCopy(rawSkill, skillIdx, plugin) {
       break;
     }
     case 'guardrail_counter': {
-      // Conditional +28% power / +10% support heal & +15% DEF (1t) handled in battleEngine
+      if (basePower > 0 && (plugin.effects.basePowerPct ?? 0) > 0) {
+        eff.power = Math.round(basePower * (1 + (plugin.effects.basePowerPct ?? 10) / 100));
+      }
+      // Additional +22% second-mover power / +12% support heal & +20% DEF (2t) handled in battleEngine
       break;
     }
     case 'glitch_payload': {
@@ -309,7 +319,7 @@ export function getEffectiveSkill(fighter, skillIdxOrSkill, overridePluginOrId =
   return applyPluginToSkillCopy(rawSkill, skillIdx, installed);
 }
 
-export function getPluginPreviewDiff(fighter, skillIdx, pluginOrId) {
+export function getPluginPreviewDiff(fighter, skillIdx, pluginOrId, opts = {}) {
   const plugin = resolvePluginObj(pluginOrId);
   const baseSkill = fighter?.agent?.skills?.[skillIdx];
   if (!baseSkill) {
@@ -331,6 +341,7 @@ export function getPluginPreviewDiff(fighter, skillIdx, pluginOrId) {
   const before = getEffectiveSkill(fighter, skillIdx);
   const after = plugin ? getEffectiveSkill(fighter, baseSkill, plugin) : before;
   const summaryTags = [];
+  const is2pTurbo = Boolean(opts?.isAlternating2P && plugin?.id === 'turbo_priority');
 
   if (after.cost !== before.cost) {
     summaryTags.push(`${before.cost} TK → ${after.cost} TK`);
@@ -338,7 +349,7 @@ export function getPluginPreviewDiff(fighter, skillIdx, pluginOrId) {
   if (after.chargeTk !== before.chargeTk) {
     summaryTags.push(`충전 +${before.chargeTk} → +${after.chargeTk} TK`);
   }
-  if (after.priority !== before.priority) {
+  if (after.priority !== before.priority && !is2pTurbo) {
     summaryTags.push(`선제 +${after.priority} NEW`);
   }
   if (after.hits !== before.hits && after.power > 0) {
@@ -350,12 +361,18 @@ export function getPluginPreviewDiff(fighter, skillIdx, pluginOrId) {
 
   if (plugin) {
     switch (plugin.id) {
+      case 'turbo_priority':
+        if (is2pTurbo) {
+          summaryTags.push('2P: SPD +25% (2턴)');
+          summaryTags.push('+15% 위력');
+        }
+        break;
       case 'parallel_thread':
         summaryTags.push('2타 치명 +15%p · 실드 파괴');
         break;
       case 'guardrail_counter':
-        summaryTags.push(baseSkill.kind === 'support' ? '후공 HP +10% 회복' : '후공 위력 +30%');
-        summaryTags.push('시전 후 DEF +20% (1턴)');
+        summaryTags.push(baseSkill.kind === 'support' ? '후공 HP +12% 회복' : '후공 추가 +12% (총 +28%)');
+        summaryTags.push('시전 후 DEF +20% (2턴)');
         break;
       case 'glitch_payload': {
         const stId = GLITCH_TYPE_STATUS[baseSkill.type || fighter.agent.type] || 'RATE_LIMIT';
@@ -370,7 +387,7 @@ export function getPluginPreviewDiff(fighter, skillIdx, pluginOrId) {
         summaryTags.push('DEF 버프 무시 · 반동 6%');
         break;
       case 'mirror_sandbox':
-        summaryTags.push('정화 + 🛡️ 승인 대기 (최대 2회)');
+        summaryTags.push('정화 + 🛡️ 승인 대기 + HP 6% (최대 2회)');
         break;
       default:
         break;
